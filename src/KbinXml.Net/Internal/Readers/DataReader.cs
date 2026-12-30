@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using KbinXml.Net.Utils;
@@ -11,6 +12,17 @@ internal ref partial struct DataReader : IKBinReader
     private readonly Encoding _encoding;
 
     private DataPositionTracker _positions;
+
+    // 只保留本次解码的短字符串。直接比较原始数据区，不复制缓存键。
+    private const int CacheSize = 64;
+    private (int Offset, int Length, string? Value)[]? _strings;
+
+    public void Dispose()
+    {
+        if (_strings != null)
+            ArrayPool<(int, int, string?)>.Shared.Return(_strings, clearArray: true);
+        _strings = null;
+    }
 
     public DataReader(ReadOnlySpan<byte> span, Encoding encoding)
     {
@@ -50,8 +62,9 @@ internal ref partial struct DataReader : IKBinReader
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public unsafe ValueReadResult<string> ReadString(int count)
+    public ValueReadResult<string> ReadString(int count)
     {
+        var offset = _positions.Pos32;
         var spanResult = ReadBytes32BitAligned(count);
 
         if (spanResult.Span.Length <= 1)
@@ -67,25 +80,43 @@ internal ref partial struct DataReader : IKBinReader
 
         var span = spanResult.Span.Slice(0, spanResult.Span.Length - 1);
 
-#if NET8_0_OR_GREATER
         return new ValueReadResult<string>
         (
-            _encoding.GetString(span)
+            DecodeString(span, offset)
 #if USELOG
             , spanResult.ReadStatus
 #endif
         );
-#elif NETSTANDARD2_0
-        fixed (byte* p = span)
+    }
+
+    private string DecodeString(ReadOnlySpan<byte> span, int offset)
+    {
+        if (span.Length > 128 || _span.Length < 4096)
+            return GetString(span);
+
+        if (_strings == null)
         {
-            return new ValueReadResult<string>
-            (
-                _encoding.GetString(p, span.Length)
-#if USELOG
-                , spanResult.ReadStatus
-#endif
-            );
+            _strings = ArrayPool<(int, int, string?)>.Shared.Rent(CacheSize);
+            Array.Clear(_strings, 0, CacheSize);
         }
+
+        var slot = (span.Length * 31 + span[0] * 17 + span[span.Length - 1]) & (CacheSize - 1);
+        ref var entry = ref _strings[slot];
+        if (entry.Length == span.Length && span.SequenceEqual(_span.Slice(entry.Offset, entry.Length)))
+            return entry.Value!;
+
+        var value = GetString(span);
+        entry = (offset, span.Length, value);
+        return value;
+    }
+
+    private readonly unsafe string GetString(ReadOnlySpan<byte> span)
+    {
+#if NET8_0_OR_GREATER
+        return _encoding.GetString(span);
+#else
+        fixed (byte* p = span)
+            return _encoding.GetString(p, span.Length);
 #endif
     }
 

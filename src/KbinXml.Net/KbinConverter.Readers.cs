@@ -403,6 +403,7 @@ public static partial class KbinConverter
         public void Dispose()
         {
             NodeReader.Dispose();
+            DataReader.Dispose();
             WriterProvider.Dispose();
         }
     }
