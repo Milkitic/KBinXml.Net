@@ -258,8 +258,7 @@ public static partial class KbinConverter
                 context.ReadPendingValue(reader);
                 break;
             case XmlNodeType.EndElement:
-                context.FlushPendingData();
-                context.NodeWriter.WriteU8((byte)ControlType.NodeEnd | Constants.ArrayFlag);
+                context.EndElement();
                 break;
         }
     }
@@ -274,16 +273,9 @@ public static partial class KbinConverter
             ProcessAttributes(reader, ref context, repairedPrefix);
         }
 
-        var code = context.Type?.Id ?? (byte)ControlType.NodeStart;
-        if (context.Type != null && !context.ArrayCountSpan.IsEmpty)
-            code |= Constants.ArrayFlag;
-        context.NodeWriter.WriteNode(code, GetActualName(reader.Name, repairedPrefix));
-
+        context.StartElement(reader.Name);
         if (reader.IsEmptyElement)
-        {
-            context.FlushPendingData();
-            context.NodeWriter.WriteU8((byte)ControlType.NodeEnd | Constants.ArrayFlag);
-        }
+            context.EndElement();
     }
 
     private static void ProcessAttributes(XmlReader reader, ref WriteContext context, string? repairedPrefix)
@@ -346,7 +338,7 @@ public static partial class KbinConverter
         return (int)(outputStream.Position - position);
     }
 
-    private ref struct WriteContext : IDisposable
+    private struct WriteContext : IDisposable
     {
         // 只有流式 XmlReader 路径需要分块读取，按首次使用租用缓冲区。
         private char[]? _typeBuffer;
@@ -364,8 +356,8 @@ public static partial class KbinConverter
         public DataWriter DataWriter;
 
         public NodeType? Type;
-        public ReadOnlySpan<char> ArrayCountSpan = ReadOnlySpan<char>.Empty;
-        public ReadOnlySpan<char> PendingValueSpan = ReadOnlySpan<char>.Empty;
+        public ReadOnlyMemory<char> ArrayCount;
+        public ReadOnlyMemory<char> PendingValue;
 
         public string? NameType;
         public string? NameCount;
@@ -384,6 +376,11 @@ public static partial class KbinConverter
             ReadOnlySpan<char> name = reader.CanReadValueChunk
                 ? _typeBuffer.AsSpan(0, reader.ReadValueChunk(_typeBuffer, 0, _typeBuffer.Length))
                 : reader.Value.AsSpan();
+            SetType(name);
+        }
+
+        public void SetType(ReadOnlySpan<char> name)
+        {
             Type = name.IsEmpty ? null : NodeTypeFactory.Find(name)
                 ?? throw new KbinTypeNotFoundException(name.ToString());
         }
@@ -392,20 +389,20 @@ public static partial class KbinConverter
         {
             if (!reader.CanReadValueChunk)
             {
-                ArrayCountSpan = reader.Value.AsSpan();
+                ArrayCount = reader.Value.AsMemory();
                 return;
             }
 
             _countBuffer ??= ArrayPool<char>.Shared.Rent(32);
             var length = reader.ReadValueChunk(_countBuffer, 0, _countBuffer.Length);
-            ArrayCountSpan = _countBuffer.AsSpan(0, length);
+            ArrayCount = _countBuffer.AsMemory(0, length);
         }
 
         public void ReadPendingValue(XmlReader reader)
         {
             if (!reader.CanReadValueChunk)
             {
-                PendingValueSpan = reader.Value.AsSpan();
+                PendingValue = reader.Value.AsMemory();
                 return;
             }
 
@@ -417,7 +414,7 @@ public static partial class KbinConverter
             // 未填满缓冲区说明单次已读完，走快速路径直接返回
             if (totalLength < _valueBuffer.Length)
             {
-                PendingValueSpan = _valueBuffer.AsSpan(0, totalLength);
+                PendingValue = _valueBuffer.AsMemory(0, totalLength);
                 return;
             }
 
@@ -450,7 +447,40 @@ public static partial class KbinConverter
                 totalLength += charsRead;
             }
 
-            PendingValueSpan = _valueBuffer.AsSpan(0, totalLength);
+            PendingValue = _valueBuffer.AsMemory(0, totalLength);
+        }
+
+        public void StartElement(string name)
+        {
+            var code = Type?.Id ?? (byte)ControlType.NodeStart;
+            if (Type != null && !ArrayCount.IsEmpty)
+                code |= Constants.ArrayFlag;
+            NodeWriter.WriteNode(code, GetActualName(name, WriteOptions.RepairedPrefix));
+        }
+
+        public void EndElement()
+        {
+            FlushPendingData();
+            NodeWriter.WriteU8((byte)ControlType.NodeEnd | Constants.ArrayFlag);
+        }
+
+        public void AddAttribute(string name, string value)
+        {
+            switch (name)
+            {
+                case Constants.TypeAttribute:
+                    SetType(value.AsSpan());
+                    break;
+                case Constants.CountAttribute:
+                    ArrayCount = value.AsMemory();
+                    break;
+                case Constants.SizeAttribute:
+                    break;
+                default:
+                    PendingAttributes.Add(new KeyValuePair<string, string>(
+                        GetActualName(name, WriteOptions.RepairedPrefix), value));
+                    break;
+            }
         }
 
         public void FlushPendingData()
@@ -459,17 +489,17 @@ public static partial class KbinConverter
             if (Type is { } type)
             {
                 if (type == NodeTypeFactory.String)
-                    DataWriter.WriteString(PendingValueSpan);
+                    DataWriter.WriteString(PendingValue.Span);
                 else if (type == NodeTypeFactory.Binary)
-                    DataWriter.WriteBinary(PendingValueSpan);
+                    DataWriter.WriteBinary(PendingValue.Span);
                 else
-                    DataWriter.WritePrimitive(type, PendingValueSpan, ArrayCountSpan, WriteOptions.StrictMode);
+                    DataWriter.WritePrimitive(type, PendingValue.Span, ArrayCount.Span, WriteOptions.StrictMode);
 
                 Type = null;
             }
 
-            ArrayCountSpan = default;
-            PendingValueSpan = default;
+            ArrayCount = default;
+            PendingValue = default;
             if (PendingAttributes.Count > 0)
                 ProcessAttributes();
         }
