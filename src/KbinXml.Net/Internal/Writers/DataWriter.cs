@@ -44,8 +44,9 @@ internal partial struct DataWriter : IKBinWriter, IDisposable
         if (type.IsScalar(isArray))
         {
             // 1/2 字节类型需走 8/16-bit 对齐回填，先在栈上序列化；其余直接写入 32-bit 缓冲区
+            Span<byte> small = stackalloc byte[2];
             var bytes = type.Size < 4
-                ? stackalloc byte[type.Size]
+                ? small.Slice(0, type.Size)
                 : _writeContextManager.Reserve32(type.Size);
             try
             {
