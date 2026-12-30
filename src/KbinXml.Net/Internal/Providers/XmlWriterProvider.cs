@@ -9,6 +9,7 @@ internal sealed class XmlWriterProvider : WriterProvider
 {
     private readonly ReadOptions _readOptions;
     private readonly bool _returnStream;
+    private bool _streamTransferred;
     private readonly MemoryStream _writerStream;
     private readonly XmlWriter _xmlWriter;
 
@@ -63,6 +64,7 @@ internal sealed class XmlWriterProvider : WriterProvider
         if (_returnStream)
         {
             _writerStream.Seek(0, SeekOrigin.Begin);
+            _streamTransferred = true;
             return _writerStream;
         }
 
@@ -72,7 +74,13 @@ internal sealed class XmlWriterProvider : WriterProvider
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override void Dispose()
     {
-        _xmlWriter.Dispose();
-        if (!_returnStream) _writerStream.Dispose();
+        try
+        {
+            _xmlWriter.Dispose();
+        }
+        finally
+        {
+            if (!_streamTransferred) _writerStream.Dispose();
+        }
     }
 }
