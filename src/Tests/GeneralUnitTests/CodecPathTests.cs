@@ -42,6 +42,9 @@ public class CodecPathTests
     [InlineData("<a __type='str'>first<!-- note -->last</a><!-- end -->")]
     [InlineData("<a __type='str'>first<!-- note --></a><x y='1'/>")]
     [InlineData("<x __type='str' key='a\"b'>a &amp; b</x>")]
+    [InlineData("<v __type=\"str\">abc</v><v __type=\"str\" key=\"x\">def</v><v>ignored</v>")]
+    [InlineData("<v __type='s32'>-1</v><v __type='s32' __count='2'>2 3</v><v __type='u8'>4</v>")]
+    [InlineData("<v __type='str'>&amp;</v><v __type='str'>&amp;lt; &apos; &quot;</v>")]
     public void MemoryInputs_MatchXmlReader_AndOnlyCommitOnce(string body)
     {
         var xml = Prefix + body + "</root>";
