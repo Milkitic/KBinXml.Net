@@ -341,7 +341,7 @@ public static partial class KbinConverter
         private void ProcessNodeStart(NodeType? type)
         {
             FlushValue();
-            if (type != null) _currentType = type;
+            _currentType = type;
             var elementNameResult = NodeReader.ReadString();
             var elementName = elementNameResult.Value;
 #if USELOG
@@ -373,7 +373,7 @@ public static partial class KbinConverter
             // bin 节点的 __size 已在 ProcessBinaryType 中写入，跳过重复属性
             if (_currentType != NodeTypeFactory.Binary || attr != Constants.SizeAttribute)
             {
-                WriterProvider.WriteAttribute(attr, value);
+                WriterProvider.WriteAttribute(GetRepairedName(attr, _readOptions.RepairedPrefix), value);
             }
         }
 
@@ -411,7 +411,9 @@ public static partial class KbinConverter
                 : DataReader.ReadBytes(arraySize);
             var span = spanResult.Span;
 
-            _pendingValue = propertyType.FormatValues(span, arraySize);
+            _pendingValue = propertyType.IsScalar(isArray)
+                ? propertyType.Converter.Serialize(span)
+                : propertyType.FormatValues(span, arraySize);
 #if USELOG
             Logger.LogArrayValue(_pendingValue, spanResult.ReadStatus.Offset, spanResult.ReadStatus.Flag);
 #endif

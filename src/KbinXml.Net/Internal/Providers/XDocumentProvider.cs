@@ -1,18 +1,15 @@
-﻿using System;
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Xml.Linq;
 
 namespace KbinXml.Net.Internal.Providers;
 
-internal class XDocumentProvider : WriterProvider
+internal sealed class XDocumentProvider : WriterProvider
 {
     private readonly ReadOptions _readOptions;
     private readonly XDocument _xDocument;
     private readonly Stack<XContainer> _nodeStack = new();
-
-    private string? _holdAttrName;
 
     public XDocumentProvider(Encoding encoding, ReadOptions readOptions) : base(encoding)
     {
@@ -34,16 +31,10 @@ internal class XDocumentProvider : WriterProvider
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public override void WriteAttributeValue(string? value)
+    public override void WriteAttribute(string name, string value)
     {
-        if (_holdAttrName != null)
-        {
-            var current = _nodeStack.Peek();
-            var attr = new XAttribute(XName.Get(_holdAttrName), value ?? "");
-            current.Add(attr);
-            KbinConverter.Logger.LogXmlAttribute(_holdAttrName, value);
-        }
-        else throw new Exception("Current attribute is null!");
+        _nodeStack.Peek().Add(new XAttribute(XName.Get(name), value));
+        KbinConverter.Logger.LogXmlAttribute(name, value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -62,18 +53,6 @@ internal class XDocumentProvider : WriterProvider
     {
         KbinConverter.Logger.LogXmlNodeEnd(_nodeStack);
         _nodeStack.Pop();
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public override void WriteStartAttribute(string value)
-    {
-        _holdAttrName = KbinConverter.GetRepairedName(value, _readOptions.RepairedPrefix);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public override void WriteEndAttribute()
-    {
-        _holdAttrName = null;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

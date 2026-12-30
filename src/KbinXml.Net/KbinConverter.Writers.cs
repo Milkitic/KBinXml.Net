@@ -464,10 +464,10 @@ public static partial class KbinConverter
                     DataWriter.WritePrimitive(type, PendingValueSpan, ArrayCountSpan, WriteOptions.StrictMode);
 
                 Type = null;
-                ArrayCountSpan = default;
-                PendingValueSpan = default;
             }
 
+            ArrayCountSpan = default;
+            PendingValueSpan = default;
             if (PendingAttributes.Count > 0)
                 ProcessAttributes();
         }

@@ -5,7 +5,7 @@ using System.Xml;
 
 namespace KbinXml.Net.Internal.Providers;
 
-internal class XmlWriterProvider : WriterProvider
+internal sealed class XmlWriterProvider : WriterProvider
 {
     private readonly ReadOptions _readOptions;
     private readonly bool _returnStream;
@@ -39,9 +39,9 @@ internal class XmlWriterProvider : WriterProvider
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public override void WriteAttributeValue(string? value)
+    public override void WriteAttribute(string name, string value)
     {
-        _xmlWriter.WriteString(value ?? "");
+        _xmlWriter.WriteAttributeString(name, value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -54,18 +54,6 @@ internal class XmlWriterProvider : WriterProvider
     public override void WriteEndElement()
     {
         _xmlWriter.WriteEndElement();
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public override void WriteStartAttribute(string value)
-    {
-        _xmlWriter.WriteStartAttribute(KbinConverter.GetRepairedName(value, _readOptions.RepairedPrefix));
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public override void WriteEndAttribute()
-    {
-        _xmlWriter.WriteEndAttribute();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
