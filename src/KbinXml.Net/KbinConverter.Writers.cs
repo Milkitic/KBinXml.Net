@@ -354,11 +354,10 @@ public static partial class KbinConverter
 
         public readonly WriteOptions WriteOptions;
 
-        // Todo: attributes ReadonlyMemory (micro)
 #if NETSTANDARD2_0
         public readonly List<KeyValuePair<string, string>> PendingAttributes = new(8); // 预分配一个合理容量
 #else
-        public RefValueList<KeyValuePair<string, string>> PendingAttributes = new(8); // 预分配一个合理容量
+        public RefValueList<KeyValuePair<string, string>> PendingAttributes;
 #endif
         public NodeWriter NodeWriter;
         public DataWriter DataWriter;
@@ -478,7 +477,7 @@ public static partial class KbinConverter
             var attributes = PendingAttributes;
             if (attributes.Count > 1)
 #else
-            var attributes = PendingAttributes.AsSpanUnsafe();
+            var attributes = PendingAttributes.AsSpan();
             if (attributes.Length > 1)
 #endif
                 attributes.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
