@@ -7,8 +7,6 @@ using System.Xml;
 using System.Xml.Linq;
 using KbinXml.Net;
 using KbinXml.Net.Internal.Writers;
-using KBinXML;
-using kbinxmlcs;
 using Microsoft.IO;
 using UnitBenchmarks.Legacy;
 
@@ -65,15 +63,6 @@ public class Program
 
         Debug.Assert(newKbin1.SequenceEqual(newKbin2));
         Debug.Assert(newKbin2.SequenceEqual(newKbin3));
-
-        var kbinReader = new KbinReader(kbin);
-        var linqRef = kbinReader.ReadLinq();
-
-        var kbinWriter = new KbinWriter(linqRef, Encoding.UTF8);
-        var newKbinRef = kbinWriter.Write();
-
-        Debug.Assert(linqRef.ToString() == linq.ToString());
-        Debug.Assert(newKbin2.SequenceEqual(newKbinRef));
 
         //Console.WriteLine(xmlStr);
 

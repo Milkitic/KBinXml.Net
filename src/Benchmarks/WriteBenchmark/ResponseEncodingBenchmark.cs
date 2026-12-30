@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿#if !KBIN_LEGACY_VERSION
+using System.IO;
 using System.Text;
 using System.Xml.Linq;
 using BenchmarkDotNet.Attributes;
@@ -55,3 +56,4 @@ public class ResponseEncodingBenchmark
     [GlobalCleanup]
     public void Cleanup() => _output.Dispose();
 }
+#endif

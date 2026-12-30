@@ -10,8 +10,6 @@ namespace ReadBenchmark;
 
 [Orderer(SummaryOrderPolicy.FastestToSlowest)]
 [MemoryDiagnoser]
-[SimpleJob(RuntimeMoniker.Net80)]
-[SimpleJob(RuntimeMoniker.Net90)]
 [SimpleJob(RuntimeMoniker.Net10_0)]
 [SimpleJob(RuntimeMoniker.Net48)]
 public class SingleThreadComparison1
@@ -33,11 +31,13 @@ public class SingleThreadComparison1
         _xmlStr = _linq.ToString();
     }
 
+#if !KBIN_LEGACY_VERSION
     [Benchmark(Baseline = true)]
     public object? ReadRawStream()
     {
         return KbinConverter.GetXmlStream(_kbin);
     }
+#endif
 
     [Benchmark]
     public object? ReadRaw()

@@ -13,17 +13,12 @@ jobs:
       uses: actions/checkout@v7
       with:
         fetch-depth: '0'
-        submodules: 'recursive'
     
     - name: Setup .NET
       uses: actions/setup-dotnet@v6
       with:
         dotnet-version: | 
           10.0.x
-          9.0.x
-          8.0.x
-          7.0.x
-          6.0.x
       
     - name: run benchmark
       shell: pwsh
@@ -38,16 +33,16 @@ jobs:
         ./WriteBenchmark-SingleThreadComparisonBetweenLibsTask.ps1
         ./WriteBenchmark-MultiThreadComparison.ps1
         ./WriteBenchmark-SingleThreadComparison.ps1
-        ls WriteBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results
-        copy -Force WriteBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results/WriteBenchmark.MultiThreadComparisonBetweenLibsTask-report-github.md ./results/WriteBenchmark.MultiThreadComparisonBetweenLibsTask-report-github.md
-        copy -Force WriteBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results/WriteBenchmark.SingleThreadComparisonBetweenLibsTask-report-github.md ./results/WriteBenchmark.SingleThreadComparisonBetweenLibsTask-report-github.md
-        copy -Force WriteBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results/WriteBenchmark.MultiThreadComparison1-report-github.md ./results/WriteBenchmark.MultiThreadComparison-report-github.md
-        copy -Force WriteBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results/WriteBenchmark.SingleThreadComparison1-report-github.md ./results/WriteBenchmark.SingleThreadComparison-report-github.md
-        ls ReadBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results
-        copy -Force ReadBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results/ReadBenchmark.MultiThreadComparisonBetweenLibsTask-report-github.md ./results/ReadBenchmark.MultiThreadComparisonBetweenLibsTask-report-github.md
-        copy -Force ReadBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results/ReadBenchmark.SingleThreadComparisonBetweenLibsTask-report-github.md ./results/ReadBenchmark.SingleThreadComparisonBetweenLibsTask-report-github.md
-        copy -Force ReadBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results/ReadBenchmark.MultiThreadComparison1-report-github.md ./results/ReadBenchmark.MultiThreadComparison-report-github.md
-        copy -Force ReadBenchmark/bin/Release/net8.0/BenchmarkDotNet.Artifacts/results/ReadBenchmark.SingleThreadComparison1-report-github.md ./results/ReadBenchmark.SingleThreadComparison-report-github.md
+        ls WriteBenchmark/BenchmarkDotNet.Artifacts/results
+        copy -Force WriteBenchmark/BenchmarkDotNet.Artifacts/results/WriteBenchmark.MultiThreadComparisonBetweenLibsTask-report-github.md ./results/WriteBenchmark.MultiThreadComparisonBetweenLibsTask-report-github.md
+        copy -Force WriteBenchmark/BenchmarkDotNet.Artifacts/results/WriteBenchmark.SingleThreadComparisonBetweenLibsTask-report-github.md ./results/WriteBenchmark.SingleThreadComparisonBetweenLibsTask-report-github.md
+        copy -Force WriteBenchmark/BenchmarkDotNet.Artifacts/results/WriteBenchmark.MultiThreadComparison1-report-github.md ./results/WriteBenchmark.MultiThreadComparison-report-github.md
+        copy -Force WriteBenchmark/BenchmarkDotNet.Artifacts/results/WriteBenchmark.SingleThreadComparison1-report-github.md ./results/WriteBenchmark.SingleThreadComparison-report-github.md
+        ls ReadBenchmark/BenchmarkDotNet.Artifacts/results
+        copy -Force ReadBenchmark/BenchmarkDotNet.Artifacts/results/ReadBenchmark.MultiThreadComparisonBetweenLibsTask-report-github.md ./results/ReadBenchmark.MultiThreadComparisonBetweenLibsTask-report-github.md
+        copy -Force ReadBenchmark/BenchmarkDotNet.Artifacts/results/ReadBenchmark.SingleThreadComparisonBetweenLibsTask-report-github.md ./results/ReadBenchmark.SingleThreadComparisonBetweenLibsTask-report-github.md
+        copy -Force ReadBenchmark/BenchmarkDotNet.Artifacts/results/ReadBenchmark.MultiThreadComparison1-report-github.md ./results/ReadBenchmark.MultiThreadComparison-report-github.md
+        copy -Force ReadBenchmark/BenchmarkDotNet.Artifacts/results/ReadBenchmark.SingleThreadComparison1-report-github.md ./results/ReadBenchmark.SingleThreadComparison-report-github.md
         cd ../../
     - name: Upload artifact
       uses: actions/upload-artifact@v7

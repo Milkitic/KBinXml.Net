@@ -1,6 +1,6 @@
 ﻿Push-Location ./ReadBenchmark
 try {
-    dotnet build --configuration Release --framework "net48" /p:DefineConstants=kbin1_1
+    dotnet build --configuration Release --framework "net48"
     dotnet run --configuration Release --framework "net48" --filter "*MultiThreadComparisonBetweenLibsTask*" --no-build
 }
 finally {
