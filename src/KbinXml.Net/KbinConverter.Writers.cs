@@ -261,10 +261,6 @@ public static partial class KbinConverter
                 context.FlushPendingData();
                 context.NodeWriter.WriteU8((byte)ControlType.NodeEnd | Constants.ArrayFlag);
                 break;
-            default:
-                //Console.WriteLine("Other node {0} with value {1}",
-                //    reader.NodeType, reader.Value);
-                break;
         }
     }
 
@@ -278,19 +274,9 @@ public static partial class KbinConverter
             ProcessAttributes(reader, ref context, repairedPrefix);
         }
 
-        var code = (byte)ControlType.NodeStart;
-        if (!context.TypeSpan.IsEmpty)
-        {
-            if (!NodeTypeFactory.TryGetNodeTypeId(context.TypeSpan, out var typeId))
-            {
-                throw new KbinTypeNotFoundException(context.TypeSpan.ToString());
-            }
-
-            context.TypeId = typeId;
-            code = typeId;
-            if (!context.ArrayCountSpan.IsEmpty)
-                code |= Constants.ArrayFlag;
-        }
+        var code = context.Type?.Id ?? (byte)ControlType.NodeStart;
+        if (context.Type != null && !context.ArrayCountSpan.IsEmpty)
+            code |= Constants.ArrayFlag;
         context.NodeWriter.WriteNode(code, GetActualName(reader.Name, repairedPrefix));
 
         if (reader.IsEmptyElement)
@@ -377,15 +363,13 @@ public static partial class KbinConverter
         public NodeWriter NodeWriter;
         public DataWriter DataWriter;
 
-        public ReadOnlySpan<char> TypeSpan = ReadOnlySpan<char>.Empty;
+        public NodeType? Type;
         public ReadOnlySpan<char> ArrayCountSpan = ReadOnlySpan<char>.Empty;
         public ReadOnlySpan<char> PendingValueSpan = ReadOnlySpan<char>.Empty;
 
         public string? NameType;
         public string? NameCount;
         public string? NameSize;
-
-        public byte TypeId = 0;
 
         public WriteContext(NodeWriter nodeWriter, DataWriter dataWriter, WriteOptions writeOptions)
         {
@@ -396,14 +380,11 @@ public static partial class KbinConverter
 
         public void ReadTypeValue(XmlReader reader)
         {
-            if (!reader.CanReadValueChunk)
-            {
-                TypeSpan = reader.Value.AsSpan();
-                return;
-            }
-
-            var length = reader.ReadValueChunk(_typeBuffer, 0, _typeBuffer.Length);
-            TypeSpan = _typeBuffer.AsSpan(0, length);
+            ReadOnlySpan<char> name = reader.CanReadValueChunk
+                ? _typeBuffer.AsSpan(0, reader.ReadValueChunk(_typeBuffer, 0, _typeBuffer.Length))
+                : reader.Value.AsSpan();
+            Type = name.IsEmpty ? null : NodeTypeFactory.Find(name)
+                ?? throw new KbinTypeNotFoundException(name.ToString());
         }
 
         public void ReadArrayCount(XmlReader reader)
@@ -431,7 +412,7 @@ public static partial class KbinConverter
 
             var totalLength = reader.ReadValueChunk(_valueBuffer, 0, _valueBuffer.Length);
 
-            // 99%的情况一次就读完，直接返回
+            // 未填满缓冲区说明单次已读完，走快速路径直接返回
             if (totalLength < _valueBuffer.Length)
             {
                 PendingValueSpan = _valueBuffer.AsSpan(0, totalLength);
@@ -472,168 +453,43 @@ public static partial class KbinConverter
 
         public void FlushPendingData()
         {
-            if (!TypeSpan.IsEmpty)
+            // 先写入当前节点值，再将暂存属性按名称排序输出
+            if (Type is { } type)
             {
-                ProcessTypeData();
+                if (type == NodeTypeFactory.String)
+                    DataWriter.WriteString(PendingValueSpan);
+                else if (type == NodeTypeFactory.Binary)
+                    DataWriter.WriteBinary(PendingValueSpan);
+                else
+                    DataWriter.WritePrimitive(type, PendingValueSpan, ArrayCountSpan, WriteOptions.StrictMode);
+
+                Type = null;
+                ArrayCountSpan = default;
+                PendingValueSpan = default;
             }
 
             if (PendingAttributes.Count > 0)
-            {
                 ProcessAttributes();
-            }
-        }
-
-        private void ProcessTypeData()
-        {
-            // 使用switch提高性能
-            switch (TypeSpan)
-            {
-                case "str":
-                    DataWriter.WriteString(PendingValueSpan);
-                    break;
-                case "bin":
-                    DataWriter.WriteBinary(PendingValueSpan);
-                    break;
-                default:
-                    ProcessComplexTypeData();
-                    break;
-            }
-
-            // 重置状态
-            ArrayCountSpan = ReadOnlySpan<char>.Empty;
-            PendingValueSpan = ReadOnlySpan<char>.Empty;
-            TypeSpan = ReadOnlySpan<char>.Empty;
-            TypeId = 0;
-        }
-
-#if !NETSTANDARD2_0
-        [System.Runtime.CompilerServices.SkipLocalsInit]
-#endif
-        private void ProcessComplexTypeData()
-        {
-            var type = NodeTypeFactory.GetNodeType(TypeId);
-            var typeSize = type.Size;
-
-            // Fast path for single number without array
-            if (type.Count == 1 && ArrayCountSpan.IsEmpty)
-            {
-                FastProcessComplexTypeData(typeSize, type);
-                return;
-            }
-
-            var requiredBytes = (uint)(typeSize * type.Count);
-            if (!ArrayCountSpan.IsEmpty)
-            {
-                if (!ParseHelper.TryParseUInt32(ArrayCountSpan, out var count))
-                {
-                    throw new KbinException($"Invalid array count: {ArrayCountSpan.ToString()}");
-                }
-
-                requiredBytes *= count;
-                DataWriter.WriteU32(requiredBytes);
-            }
-
-            if (requiredBytes > int.MaxValue)
-            {
-                throw new KbinException("Required bytes exceed maximum array size");
-            }
-
-            var iRequiredBytes = (int)requiredBytes;
-            // 避免小数组的堆分配
-            byte[]? arr = null;
-            var span = iRequiredBytes <= Constants.MaxStackLength
-                ? stackalloc byte[iRequiredBytes]
-                : (arr = ArrayPool<byte>.Shared.Rent(iRequiredBytes)).AsSpan(0, iRequiredBytes);
-
-            var builder = new ValueListBuilder<byte>(span);
-
-            try
-            {
-                var strictMode = WriteOptions.StrictMode;
-                if (PendingValueSpan.IsEmpty && strictMode && iRequiredBytes > 0)
-                    throw new KbinException($"Node requires {iRequiredBytes} bytes but has no text value.");
-
-                var bytesWritten = type.Deserialize(ref builder, ArrayCountSpan, PendingValueSpan,
-                    iRequiredBytes, strictMode);
-                // 处理可能的字节数不足情况
-                if (bytesWritten != iRequiredBytes)
-                {
-                    if (strictMode)
-                    {
-                        throw new KbinArrayCountMissMatchException(ArrayCountSpan.ToString(),
-                            builder.Length / typeSize);
-                    }
-
-                    // 填充剩余字节
-                    builder.AppendZeros(iRequiredBytes - bytesWritten);
-                }
-
-                // 根据是否为数组选择合适的写入方法（count > 1的数据类型不为数组）
-                // If array, force write 32bit
-                var builderSpan = builder.AsSpan();
-                if (!ArrayCountSpan.IsEmpty)
-                {
-                    DataWriter.Write32BitAligned(builderSpan);
-                }
-                else
-                {
-                    DataWriter.WriteBytes(builderSpan);
-                }
-            }
-            finally
-            {
-                builder.Dispose();
-                if (arr != null) ArrayPool<byte>.Shared.Return(arr);
-            }
-        }
-
-        private void FastProcessComplexTypeData(int typeSize, NodeType type)
-        {
-            Span<byte> buffer = stackalloc byte[typeSize];
-            try
-            {
-                type.Deserialize(buffer, PendingValueSpan);
-            }
-            catch (Exception e)
-            {
-                throw new KbinException(
-                    $"Error while writing data '{PendingValueSpan.ToString()}'. See InnerException for more information.",
-                    e);
-            }
-
-            DataWriter.WriteBytes(buffer);
         }
 
         private void ProcessAttributes()
         {
 #if NETSTANDARD2_0
-            // Xml Attribute排序
-            if (PendingAttributes.Count > 1)
-                PendingAttributes.Sort(static (a, b) => string.Compare(a.Key, b.Key, StringComparison.Ordinal));
-
-            for (var i = 0; i < PendingAttributes.Count; i++)
-            {
-                var attribute = PendingAttributes[i];
-                NodeWriter.WriteNode((byte)ControlType.Attribute, attribute.Key);
-                DataWriter.WriteString(attribute.Value.AsSpan());
-            }
-
-            PendingAttributes.Clear();
+            var attributes = PendingAttributes;
+            if (attributes.Count > 1)
 #else
-            var span = PendingAttributes.AsSpanUnsafe();
-            // Xml Attribute排序
-            if (span.Length > 1)
-                span.Sort(static (a, b) => string.Compare(a.Key, b.Key, StringComparison.Ordinal));
+            var attributes = PendingAttributes.AsSpanUnsafe();
+            if (attributes.Length > 1)
+#endif
+                attributes.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
 
-            for (var i = 0; i < span.Length; i++)
+            foreach (var attribute in attributes)
             {
-                var attribute = span[i];
                 NodeWriter.WriteNode((byte)ControlType.Attribute, attribute.Key);
                 DataWriter.WriteString(attribute.Value.AsSpan());
             }
 
             PendingAttributes.Clear();
-#endif
         }
 
         public void Dispose()

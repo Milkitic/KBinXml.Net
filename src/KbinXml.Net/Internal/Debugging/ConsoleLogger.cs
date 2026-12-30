@@ -68,7 +68,7 @@ internal class ConsoleLogger : IKbinLogger
     }
 
     [DebuggerStepThrough]
-    public void LogAttributeValue(string value, long position, string flag)
+    public void LogAttributeValue(string value, long position, string? flag)
     {
         var arr = value.SelectMany(c => char.IsControl(c) ? DebugUtils.GetDisplayable(c) : c.ToString());
         var str1 = new string(arr.ToArray());
@@ -88,19 +88,19 @@ internal class ConsoleLogger : IKbinLogger
     }
 
     [DebuggerStepThrough]
-    public void LogStringValue(string value, long position, string flag)
+    public void LogStringValue(string value, long position, string? flag)
     {
         Console.WriteLine($"{flag,4}(0x{position:X8}) o ValString: \"{value}\"");
     }
 
     [DebuggerStepThrough]
-    public void LogBinaryValue(string value, long position, string flag)
+    public void LogBinaryValue(string value, long position, string? flag)
     {
         Console.WriteLine($"{flag,4}(0x{position:X8}) o ValBinary: \"{value}\"");
     }
 
     [DebuggerStepThrough]
-    public void LogArrayValue(string value, long position, string flag)
+    public void LogArrayValue(string value, long position, string? flag)
     {
         Console.WriteLine($"{flag,4}(0x{position:X8}) o ValArray: \"{value}\"");
     }

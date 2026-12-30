@@ -21,6 +21,13 @@ internal abstract class WriterProvider : IDisposable
     public abstract void WriteEndAttribute();
     public abstract object GetResult();
 
+    public void WriteAttribute(string name, string value)
+    {
+        WriteStartAttribute(name);
+        WriteAttributeValue(value);
+        WriteEndAttribute();
+    }
+
     public virtual void Dispose()
     {
     }

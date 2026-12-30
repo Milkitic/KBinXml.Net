@@ -42,6 +42,98 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
         _writeContextManager = new WriteContextManager(zeroFillGap, Stream);
     }
 
+#if !NETSTANDARD2_0
+    [SkipLocalsInit]
+#endif
+    public void WritePrimitive(NodeType type, ReadOnlySpan<char> value, ReadOnlySpan<char> arrayCount, bool strict)
+    {
+        if (type.IsScalar(!arrayCount.IsEmpty))
+        {
+            WriteScalar(type, value);
+            return;
+        }
+
+        var requiredBytes = (uint)type.ElementSize;
+        if (!arrayCount.IsEmpty)
+        {
+            if (!ParseHelper.TryParseUInt32(arrayCount, out var count))
+            {
+                throw new KbinException($"Invalid array count: {arrayCount.ToString()}");
+            }
+
+            requiredBytes *= count;
+            WriteU32(requiredBytes);
+        }
+
+        if (requiredBytes > int.MaxValue)
+        {
+            throw new KbinException("Required bytes exceed maximum array size");
+        }
+
+        var iRequiredBytes = (int)requiredBytes;
+        // 避免小数组的堆分配
+        byte[]? arr = null;
+        var span = iRequiredBytes <= Constants.MaxStackLength
+            ? stackalloc byte[iRequiredBytes]
+            : (arr = ArrayPool<byte>.Shared.Rent(iRequiredBytes)).AsSpan(0, iRequiredBytes);
+
+        var builder = new ValueListBuilder<byte>(span);
+
+        try
+        {
+            if (value.IsEmpty && strict && iRequiredBytes > 0)
+                throw new KbinException($"Node requires {iRequiredBytes} bytes but has no text value.");
+
+            var bytesWritten = type.ParseValues(ref builder, arrayCount, value,
+                iRequiredBytes, strict);
+            // 处理可能的字节数不足情况
+            if (bytesWritten != iRequiredBytes)
+            {
+                if (strict)
+                {
+                    throw new KbinArrayCountMissMatchException(arrayCount.ToString(),
+                        builder.Length / type.Size);
+                }
+
+                // 填充剩余字节
+                builder.AppendZeros(iRequiredBytes - bytesWritten);
+            }
+
+            // 数组固定按 32-bit 对齐，单个向量仍按总字节数对齐
+            var builderSpan = builder.AsSpan();
+            if (!arrayCount.IsEmpty)
+            {
+                Write32BitAligned(builderSpan);
+            }
+            else
+            {
+                WriteBytes(builderSpan);
+            }
+        }
+        finally
+        {
+            builder.Dispose();
+            if (arr != null) ArrayPool<byte>.Shared.Return(arr);
+        }
+    }
+
+    private void WriteScalar(NodeType type, ReadOnlySpan<char> value)
+    {
+        Span<byte> buffer = stackalloc byte[type.Size];
+        try
+        {
+            type.Converter.Deserialize(buffer, value);
+        }
+        catch (Exception e)
+        {
+            throw new KbinException(
+                $"Error while writing data '{value.ToString()}'. See InnerException for more information.",
+                e);
+        }
+
+        WriteBytes(buffer);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteByte(byte singleByte)
     {

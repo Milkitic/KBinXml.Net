@@ -2,6 +2,7 @@ using System;
 using System.Text;
 using System.Xml.Linq;
 using KbinXml.Net;
+using KbinXml.Net.Internal;
 using KbinXml.Net.Internal.TypeConverters;
 using KbinXml.Net.Utils;
 using Xunit;
@@ -22,6 +23,47 @@ namespace GeneralUnitTests
 #if NET8_0_OR_GREATER
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 #endif
+        }
+
+        [Fact]
+        public void NodeTypeFactory_AllKnownTypes_MatchStableWireDefinitions()
+        {
+            for (byte id = 0; id < 64; id++)
+            {
+                var type = NodeTypeFactory.Find(id);
+                if (!StableKbin.TypeDictionary.TypeMap.TryGetValue(id, out var expected))
+                {
+                    Assert.Null(type);
+                    continue;
+                }
+
+                Assert.NotNull(type);
+                Assert.Equal(id, type.Id);
+                Assert.Equal(expected.Name, type.Name);
+                Assert.Equal(expected.Size, type.Size);
+                Assert.Equal(expected.Count, type.Count);
+                Assert.Same(type, NodeTypeFactory.Find(expected.Name.AsSpan()));
+            }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Write_VectorArraysAndStrings_PreservesAlignment(bool zeroFill)
+        {
+            const string xml = """
+                <r>
+                  <v __type="u8">17</v>
+                  <v __type="3u8" __count="2">1 2 3 4 5 6</v>
+                  <v __type="str">音</v>
+                  <v __type="u16" __count="1">1025</v>
+                  <v __type="bin" __size="3">010203</v>
+                  <v __type="u8" __count="0"></v>
+                  <v __type="u8">19</v>
+                </r>
+                """;
+            var bytes = KbinConverter.Write(xml, KnownEncodings.UTF8, new WriteOptions { ZeroFillGap = zeroFill });
+            Assert.Equal(XDocument.Parse(xml).ToString(), KbinConverter.ReadXmlLinq(bytes).ToString());
         }
 
         #region Numeric Type Tests

@@ -4,34 +4,33 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal;
 
-internal class NodeType
+internal sealed class NodeType
 {
+    public readonly byte Id;
+    public readonly int ElementSize;
     public readonly int Size;
     public readonly int Count;
     public readonly string Name;
-    public readonly ITypeConverter Converter;
+    private readonly ITypeConverter? _converter;
 
-    public NodeType(int size, int count, string name, ITypeConverter converter)
+    public ITypeConverter Converter => _converter
+        ?? throw new InvalidOperationException($"Node type '{Name}' has no fixed-size converter.");
+
+    public NodeType(byte id, int size, int count, string name, ITypeConverter? converter)
     {
+        Id = id;
+        // 单个元素的总字节数（向量类型包含所有分量，供 __count 计算）
+        ElementSize = size * count;
         Size = size;
         Count = count;
         Name = name;
-        Converter = converter;
+        _converter = converter;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Deserialize(Span<byte> span, ReadOnlySpan<char> str)
-    {
-        return Converter.Deserialize(span, str);
-    }
+    public bool IsScalar(bool isArray) => !isArray && Count == 1;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Deserialize(ref ValueListBuilder<byte> builder, ReadOnlySpan<char> str)
-    {
-        return Converter.Deserialize(ref builder, str);
-    }
-
-    public int Deserialize(ref ValueListBuilder<byte> builder,
+    public int ParseValues(ref ValueListBuilder<byte> builder,
         ReadOnlySpan<char> arrayCountSpan,
         ReadOnlySpan<char> pendingValueSpan,
         int requiredBytes, bool strictMode)
@@ -72,17 +71,25 @@ internal class NodeType
         return bytesWritten;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public string Serialize(ReadOnlySpan<byte> bytes)
-    {
-        return Converter.Serialize(bytes);
-    }
-
 #if NET8_0_OR_GREATER
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void SerializeAppend(ref ValueStringBuilder stringBuilder, ReadOnlySpan<byte> span)
-    {
-        Converter.SerializeAppend(ref stringBuilder, span);
-    }
+    [SkipLocalsInit]
 #endif
+    public string FormatValues(ReadOnlySpan<byte> source, int byteCount)
+    {
+        var converter = Converter;
+        var builder = new ValueStringBuilder(stackalloc char[Constants.MaxStackLength]);
+        var loopCount = byteCount / Size;
+        for (var i = 0; i < loopCount; i++)
+        {
+            if (i != 0) builder.Append(' ');
+            var value = source.Slice(i * Size, Size);
+#if NET8_0_OR_GREATER
+            converter.SerializeAppend(ref builder, value);
+#else
+            builder.Append(converter.Serialize(value));
+#endif
+        }
+
+        return builder.ToString();
+    }
 }

@@ -7,14 +7,13 @@ internal ref partial struct WriteContextManager
 {
     public void Write8(byte value)
     {
-        var position = _tracker.Pos8;
+        var position = _tracker.Take8();
 
         _currentWriteSize = 1;
         var streamPositionShift = ComputePositionShift(position);
 
         if (streamPositionShift == 0)
         {
-            AdvancePos32IfAligned(position);
             WriteCoreAppend(value);
         }
         else if (streamPositionShift < 0)
@@ -23,17 +22,14 @@ internal ref partial struct WriteContextManager
         }
         else
         {
-            AdvancePos32IfAligned(position);
             WriteCoreWithGap(value, streamPositionShift, _currentWriteSize);
         }
-
-        FinalizeWrite8Or16(ref _tracker.Pos8);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Span<byte> BeginWrite8(int size)
     {
-        var position = _tracker.Pos8;
+        var position = _tracker.Take8();
 
         _currentWriteSize = size;
         _streamPositionShift = ComputePositionShift(position);
@@ -42,7 +38,6 @@ internal ref partial struct WriteContextManager
             return AllocateWriteBufferWithSeek(position);
         }
 
-        AdvancePos32IfAligned(position);
         return AllocateWriteBuffer();
     }
 
@@ -51,6 +46,5 @@ internal ref partial struct WriteContextManager
     {
         _stream.Advance(_advanceHint);
         if (_streamPositionShift < 0) _stream.Position = _savedStreamPosition;
-        FinalizeWrite8Or16(ref _tracker.Pos8);
     }
 }

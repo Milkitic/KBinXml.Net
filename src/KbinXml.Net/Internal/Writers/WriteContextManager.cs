@@ -109,38 +109,15 @@ internal ref partial struct WriteContextManager
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void FinalizeWrite8Or16(ref int pointer)
-    {
-        pointer += _currentWriteSize;
-        _tracker.Realign16_8();
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void FinalizeWrite32()
     {
-        _tracker.Pos32 += _currentWriteSize;
-        _tracker.Align32();
+        _tracker.Take32(_currentWriteSize);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int ComputePositionShift(int pointer)
     {
         return pointer - (int)_stream.Length;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void AdvancePos32IfAligned(int position)
-    {
-        if ((position & 3) == 0)
-        {
-            Debug.Assert(_streamPositionShift >= 0);
-            // 非32位写入且处于4字节边界时，推进32位指针以避免后续重叠
-            _tracker.Pos32 += 4;
-        }
-        else
-        {
-            Debug.Assert(_streamPositionShift <= 0);
-        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

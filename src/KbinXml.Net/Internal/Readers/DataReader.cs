@@ -10,9 +10,7 @@ internal ref partial struct DataReader : IKBinReader
     private readonly ReadOnlySpan<byte> _span;
     private readonly Encoding _encoding;
 
-    private int _pos;
-    private int _pos16;
-    private int _pos8;
+    private DataPositionTracker _positions;
 
     public DataReader(ReadOnlySpan<byte> span, Encoding encoding)
     {
@@ -31,66 +29,24 @@ internal ref partial struct DataReader : IKBinReader
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public SpanReadResult ReadBytes8BitAligned()
-    {
-        // Realign before read.
-        // If need to, align pos8 to next 4-bytes chunk, and move the generic position to next chunk
-        AlignPosition(ref _pos8);
-
-        var span = ReadBytesSafe(_pos8, 1);
-        var result = new SpanReadResult
-        (
-            span
-#if USELOG
-            , new ReadStatus { Flag = "p8", Offset = _pos8, Length = 1 }
-#endif
-        );
-
-        _pos8++;
-        return result;
-    }
+    public SpanReadResult ReadBytes8BitAligned() => ReadAt(_positions.Take8(), 1, "p8");
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public SpanReadResult ReadBytes16BitAligned()
-    {
-        // Realign before read.
-        // If need to, align pos16 to next 4-bytes chunk, and move the generic position to next chunk
-        AlignPosition(ref _pos16);
-
-        var span = ReadBytesSafe(_pos16, 2);
-        var result = new SpanReadResult
-        (
-            span
-#if USELOG
-            , new ReadStatus { Flag = "p16", Offset = _pos16, Length = 2 }
-#endif
-        );
-
-        _pos16 += 2;
-        return result;
-    }
+    public SpanReadResult ReadBytes16BitAligned() => ReadAt(_positions.Take16(), 2, "p16");
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public SpanReadResult ReadBytes32BitAligned(int count)
+    public SpanReadResult ReadBytes32BitAligned(int count) => ReadAt(_positions.Take32(count), count, "p32");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private readonly SpanReadResult ReadAt(int offset, int count, string flag)
     {
-        var span = ReadBytesSafe(_pos, count);
-        var result = new SpanReadResult
+        return new SpanReadResult
         (
-            span
+            ReadBytesSafe(offset, count)
 #if USELOG
-            , new ReadStatus { Flag = "p32", Offset = _pos, Length = count }
+            , new ReadStatus { Flag = flag, Offset = offset, Length = count }
 #endif
         );
-
-        //var left = count & 3;
-        //if (left != 0)
-        //{
-        //    count += (4 - left);
-        //}
-
-        //_pos += count;
-        _pos += (count + 3) & ~3; // 向上取整到4的倍数
-        return result;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -178,7 +134,7 @@ internal ref partial struct DataReader : IKBinReader
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private ReadOnlySpan<byte> ReadBytesSafe(int offset, int count)
+    private readonly ReadOnlySpan<byte> ReadBytesSafe(int offset, int count)
     {
         if (offset >= _span.Length)
         {
@@ -190,15 +146,5 @@ internal ref partial struct DataReader : IKBinReader
 
         var slice = _span.Slice(offset, actualCount);
         return slice;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void AlignPosition(ref int alignedPos)
-    {
-        if ((alignedPos & 3) == 0)
-        {
-            alignedPos = _pos;
-            _pos += 4;
-        }
     }
 }

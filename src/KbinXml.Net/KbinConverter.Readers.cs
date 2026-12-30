@@ -1,6 +1,5 @@
 ﻿using System;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -191,12 +190,12 @@ public static partial class KbinConverter
                         return result;
                     }
                 }
-                else if (NodeTypeFactory.TryGetNodeType(bNodeType, out var propertyType))
+                else if (NodeTypeFactory.Find(bNodeType) is { } propertyType)
                 {
 #if USELOG
                     Logger.LogNodeData(propertyType, nodeTypeResult.Value, isArray);
 #endif
-                    readContext.ProcessDataNode(propertyType!, isArray);
+                    readContext.ProcessDataNode(propertyType, isArray);
                 }
                 else
                 {
@@ -272,8 +271,9 @@ public static partial class KbinConverter
 
         public NodeReader NodeReader;
         public DataReader DataReader;
-        public string? CurrentType;
-        public string? HoldValue;
+        private NodeType? _currentType;
+        // KBin 先出现节点值、后出现属性，暂存正文待属性写完再输出
+        private string? _pendingValue;
 
         public ReadContext(ReadOptions readOptions, NodeReader nodeReader, DataReader dataReader, WriterProvider writerProvider,
             KnownEncodings knownEncoding)
@@ -291,18 +291,13 @@ public static partial class KbinConverter
             switch (controlType)
             {
                 case ControlType.NodeStart:
-                    ProcessNodeStart();
+                    ProcessNodeStart(null);
                     break;
                 case ControlType.Attribute:
                     ProcessAttribute();
                     break;
                 case ControlType.NodeEnd:
-                    if (HoldValue != null)
-                    {
-                        WriterProvider.WriteElementValue(HoldValue);
-                        HoldValue = null;
-                    }
-
+                    FlushValue();
                     WriterProvider.WriteEndElement();
                     break;
                 case ControlType.FileEnd:
@@ -316,31 +311,15 @@ public static partial class KbinConverter
 
         public void ProcessDataNode(NodeType propertyType, bool isArray)
         {
-            if (HoldValue != null)
-            {
-                WriterProvider.WriteElementValue(HoldValue);
-                HoldValue = null;
-            }
-
-            var elementNameResult = NodeReader.ReadString();
-            var elementName = elementNameResult.Value;
-#if USELOG
-            Logger.LogDataElement(elementName, elementNameResult.ReadStatus.Offset);
-#endif
-            WriterProvider.WriteStartElement(elementName);
-
-            WriterProvider.WriteStartAttribute(Constants.TypeAttribute);
-            WriterProvider.WriteAttributeValue(propertyType.Name);
-            WriterProvider.WriteEndAttribute();
-
-            CurrentType = propertyType.Name;
+            ProcessNodeStart(propertyType);
+            WriterProvider.WriteAttribute(Constants.TypeAttribute, propertyType.Name);
 
             var arraySize = GetArraySize(propertyType, isArray);
-            if (propertyType.Name == "str")
+            if (propertyType == NodeTypeFactory.String)
             {
                 ProcessStringType(arraySize);
             }
-            else if (propertyType.Name == "bin")
+            else if (propertyType == NodeTypeFactory.Binary)
             {
                 ProcessBinaryType(arraySize);
             }
@@ -350,18 +329,26 @@ public static partial class KbinConverter
             }
         }
 
-        private void ProcessNodeStart()
+        private void FlushValue()
         {
-            if (HoldValue != null)
+            if (_pendingValue != null)
             {
-                WriterProvider.WriteElementValue(HoldValue);
-                HoldValue = null;
+                WriterProvider.WriteElementValue(_pendingValue);
+                _pendingValue = null;
             }
+        }
 
+        private void ProcessNodeStart(NodeType? type)
+        {
+            FlushValue();
+            if (type != null) _currentType = type;
             var elementNameResult = NodeReader.ReadString();
             var elementName = elementNameResult.Value;
 #if USELOG
-            Logger.LogStructElement(elementName, elementNameResult.ReadStatus.Offset);
+            if (type == null)
+                Logger.LogStructElement(elementName, elementNameResult.ReadStatus.Offset);
+            else
+                Logger.LogDataElement(elementName, elementNameResult.ReadStatus.Offset);
 #endif
             WriterProvider.WriteStartElement(elementName);
         }
@@ -384,86 +371,57 @@ public static partial class KbinConverter
             Logger.LogAttributeValue(value, valueResult.ReadStatus.Offset, valueResult.ReadStatus.Flag);
 #endif
             // bin 节点的 __size 已在 ProcessBinaryType 中写入，跳过重复属性
-            if (CurrentType != "bin" || attr != Constants.SizeAttribute)
+            if (_currentType != NodeTypeFactory.Binary || attr != Constants.SizeAttribute)
             {
-                WriterProvider.WriteStartAttribute(attr);
-                WriterProvider.WriteAttributeValue(value);
-                WriterProvider.WriteEndAttribute();
+                WriterProvider.WriteAttribute(attr, value);
             }
         }
 
         private void ProcessStringType(int arraySize)
         {
             var valueReadResult = DataReader.ReadString(arraySize);
-            HoldValue = valueReadResult.Value;
+            _pendingValue = valueReadResult.Value;
 #if USELOG
-            Logger.LogStringValue(HoldValue, valueReadResult.ReadStatus.Offset, valueReadResult.ReadStatus.Flag);
+            Logger.LogStringValue(_pendingValue, valueReadResult.ReadStatus.Offset, valueReadResult.ReadStatus.Flag);
 #endif
         }
 
         private void ProcessBinaryType(int arraySize)
         {
             var upper = _readOptions.BinaryUppercase;
-            WriterProvider.WriteStartAttribute(Constants.SizeAttribute);
-            WriterProvider.WriteAttributeValue(arraySize.ToString());
-            WriterProvider.WriteEndAttribute();
+            WriterProvider.WriteAttribute(Constants.SizeAttribute, arraySize.ToString());
             var valueReadResult = DataReader.ReadBinary(arraySize, upper);
-            HoldValue = valueReadResult.Value;
+            _pendingValue = valueReadResult.Value;
 #if USELOG
-            Logger.LogBinaryValue(HoldValue, valueReadResult.ReadStatus.Offset, valueReadResult.ReadStatus.Flag);
+            Logger.LogBinaryValue(_pendingValue, valueReadResult.ReadStatus.Offset, valueReadResult.ReadStatus.Flag);
 #endif
         }
 
-#if !NETSTANDARD2_0
-        [SkipLocalsInit]
-#endif
         private void ProcessPrimitiveType(NodeType propertyType, bool isArray, int arraySize)
         {
             if (isArray)
             {
-                var size = (arraySize / (propertyType.Size * propertyType.Count)).ToString();
-                WriterProvider.WriteStartAttribute(Constants.CountAttribute);
-                WriterProvider.WriteAttributeValue(size);
-                WriterProvider.WriteEndAttribute();
+                var size = (arraySize / propertyType.ElementSize).ToString();
+                WriterProvider.WriteAttribute(Constants.CountAttribute, size);
             }
 
-            // force to read as 32bit if is array
+            // 数组固定按 32-bit 对齐读取，即便元素总长不足 4 字节
             var spanResult = isArray
                 ? DataReader.ReadBytes32BitAligned(arraySize)
                 : DataReader.ReadBytes(arraySize);
             var span = spanResult.Span;
 
-            Span<char> charSpan = stackalloc char[Constants.MaxStackLength];
-            var stringBuilder = new ValueStringBuilder(charSpan);
-            var loopCount = arraySize / propertyType.Size;
-            for (var i = 0; i < loopCount; i++)
-            {
-                var subSpan = span.Slice(i * propertyType.Size, propertyType.Size);
-#if NET8_0_OR_GREATER
-                propertyType.SerializeAppend(ref stringBuilder, subSpan);
-#else
-                stringBuilder.Append(propertyType.Serialize(subSpan));
-#endif
-                if (i != loopCount - 1)
-                {
-#if NET8_0_OR_GREATER
-                    stringBuilder.Append(' ');
-#else
-                    stringBuilder.Append(" ");
-#endif
-                }
-            }
-
-            HoldValue = stringBuilder.ToString();
+            _pendingValue = propertyType.FormatValues(span, arraySize);
 #if USELOG
-            Logger.LogArrayValue(HoldValue, spanResult.ReadStatus.Offset, spanResult.ReadStatus.Flag);
+            Logger.LogArrayValue(_pendingValue, spanResult.ReadStatus.Offset, spanResult.ReadStatus.Flag);
 #endif
         }
 
         private int GetArraySize(NodeType propertyType, bool isArray)
         {
             int arraySize;
-            if (isArray || propertyType.Name is "str" or "bin")
+            // 数组及变长类型（str / bin）前置 4 字节长度，定长类型直接取 ElementSize
+            if (isArray || propertyType.ElementSize == 0)
             {
                 var valueReadResult = DataReader.ReadS32();
                 arraySize = valueReadResult.Value; // Total size.
@@ -473,7 +431,7 @@ public static partial class KbinConverter
             }
             else
             {
-                arraySize = propertyType.Size * propertyType.Count;
+                arraySize = propertyType.ElementSize;
             }
 
             return arraySize;
