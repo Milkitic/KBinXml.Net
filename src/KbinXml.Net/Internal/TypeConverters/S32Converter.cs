@@ -19,13 +19,6 @@ internal sealed class S32Converter : ITypeConverter
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Deserialize(ref ValueListBuilder<byte> builder, ReadOnlySpan<char> str)
-    {
-        return BitConverterHelper.WriteBeBytes(ref builder, ParseHelper.ParseInt32(str));
-        // 返回 4（大端字节序写入 4 个字节）
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public string Serialize(ReadOnlySpan<byte> span)
     {
         return BitConverterHelper.ToBeInt32(span).ToString();

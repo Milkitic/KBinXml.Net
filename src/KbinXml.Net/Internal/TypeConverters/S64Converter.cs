@@ -19,13 +19,6 @@ internal sealed class S64Converter : ITypeConverter
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Deserialize(ref ValueListBuilder<byte> builder, ReadOnlySpan<char> str)
-    {
-        return BitConverterHelper.WriteBeBytes(ref builder, ParseHelper.ParseInt64(str));
-        // 返回 8（大端字节序写入 8 个字节）
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public string Serialize(ReadOnlySpan<byte> span)
     {
         return BitConverterHelper.ToBeInt64(span).ToString();

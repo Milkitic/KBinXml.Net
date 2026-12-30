@@ -46,6 +46,30 @@ namespace GeneralUnitTests
             }
         }
 
+        [Fact]
+        public void Write_InterleavedValues_MatchesWireLayout()
+        {
+            const string xml = """
+                <r>
+                  <a __type="u8">1</a>
+                  <b __type="u16">515</b>
+                  <c __type="3u8">4 5 6</c>
+                  <d __type="u8" __count="2">7 8</d>
+                  <e __type="u8">9</e>
+                  <f __type="2u8">10 11</f>
+                  <g __type="u32">202182159</g>
+                  <h __type="u8">16</h>
+                </r>
+                """;
+            // 数据段布局：a/e/h 打包进首个 4 字节槽位（01 09 10 00），b/f 打包进第二个（02 03 0A 0B）
+            const string expected = "A045A05F00000028" +
+                                    "014072034061FE054062FE1B4063FE434064FE034065FE114066FE074067FE034068FEFEFF000000" +
+                                    "000000180109100002030A0B0405060000000002070800000C0D0E0F";
+            var bytes = KbinConverter.Write(xml, KnownEncodings.UTF8, new WriteOptions { Compress = false });
+            Assert.Equal(expected, ConvertHelper.ToHexString(bytes));
+            Assert.True(XNode.DeepEquals(XDocument.Parse(xml), KbinConverter.ReadXmlLinq(bytes)));
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
@@ -64,6 +88,13 @@ namespace GeneralUnitTests
                 """;
             var bytes = KbinConverter.Write(xml, KnownEncodings.UTF8, new WriteOptions { ZeroFillGap = zeroFill });
             Assert.Equal(XDocument.Parse(xml).ToString(), KbinConverter.ReadXmlLinq(bytes).ToString());
+        }
+
+        [Fact]
+        public void Write_OverflowingArrayCount_ThrowsKbinException()
+        {
+            const string xml = """<v __type="u32" __count="1073741824" />""";
+            Assert.Throws<KbinException>(() => KbinConverter.Write(xml, KnownEncodings.UTF8));
         }
 
         #region Numeric Type Tests
@@ -273,13 +304,13 @@ namespace GeneralUnitTests
             string valueStr = value.ToString();
 
             // Test writing
-            var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-            int bytesWritten = U8Converter.Instance.Deserialize(ref builder, valueStr.AsSpan());
+            Span<byte> buffer = stackalloc byte[4];
+            int bytesWritten = U8Converter.Instance.Deserialize(buffer, valueStr.AsSpan());
 
             Assert.Equal(1, bytesWritten);
 
             // Test reading
-            var bytes = builder.AsSpan().ToArray();
+            var bytes = buffer.Slice(0, bytesWritten);
             string result = U8Converter.Instance.Serialize(bytes);
 
             Assert.Equal(valueStr, result);
@@ -292,13 +323,13 @@ namespace GeneralUnitTests
             string valueStr = value.ToString();
 
             // Test writing
-            var builder = new ValueListBuilder<byte>(stackalloc byte[8]);
-            int bytesWritten = S32Converter.Instance.Deserialize(ref builder, valueStr.AsSpan());
+            Span<byte> buffer = stackalloc byte[8];
+            int bytesWritten = S32Converter.Instance.Deserialize(buffer, valueStr.AsSpan());
 
             Assert.Equal(4, bytesWritten);
 
             // Test reading
-            var bytes = builder.AsSpan().ToArray();
+            var bytes = buffer.Slice(0, bytesWritten);
             string result = S32Converter.Instance.Serialize(bytes);
 
             Assert.Equal(valueStr, result);
@@ -310,13 +341,13 @@ namespace GeneralUnitTests
             string value = "192.168.1.1";
 
             // Test writing
-            var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-            int bytesWritten = Ip4Converter.Instance.Deserialize(ref builder, value.AsSpan());
+            Span<byte> buffer = stackalloc byte[4];
+            int bytesWritten = Ip4Converter.Instance.Deserialize(buffer, value.AsSpan());
 
             Assert.Equal(4, bytesWritten);
 
             // Test reading
-            var bytes = builder.AsSpan().ToArray();
+            var bytes = buffer.Slice(0, bytesWritten);
             string result = Ip4Converter.Instance.Serialize(bytes);
 
             Assert.Equal(value, result);
@@ -354,169 +385,114 @@ namespace GeneralUnitTests
         [ClassData(typeof(ByteTestData))]
         public void ByteTest(byte value)
         {
-            DoWorks(value, x => StableKbin.Converters.U8ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.U8ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.U8ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    U8Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => U8Converter.Instance.Serialize(bytes));
+                U8Converter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(SbyteTestData))]
         public void SbyteTest(sbyte value)
         {
-            DoWorks(value, x => StableKbin.Converters.S8ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.S8ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.S8ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    S8Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => S8Converter.Instance.Serialize(bytes));
+                S8Converter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(Int16TestData))]
         public void Int16Test(short value)
         {
-            DoWorks(value, x => StableKbin.Converters.S16ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.S16ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.S16ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    S16Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => S16Converter.Instance.Serialize(bytes));
+                S16Converter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(Int32TestData))]
         public void Int32Test(int value)
         {
-            DoWorks(value, x => StableKbin.Converters.S32ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.S32ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.S32ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    S32Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => S32Converter.Instance.Serialize(bytes));
+                S32Converter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(Int64TestData))]
         public void Int64Test(long value)
         {
-            DoWorks(value, x => StableKbin.Converters.S64ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.S64ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.S64ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    S64Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => S64Converter.Instance.Serialize(bytes));
+                S64Converter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(UInt16TestData))]
         public void UInt16Test(ushort value)
         {
-            DoWorks(value, x => StableKbin.Converters.U16ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.U16ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.U16ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    U16Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => U16Converter.Instance.Serialize(bytes));
+                U16Converter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(UInt32TestData))]
         public void UInt32Test(uint value)
         {
-            DoWorks(value, x => StableKbin.Converters.U32ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.U32ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.U32ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    U32Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => U32Converter.Instance.Serialize(bytes));
+                U32Converter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(UInt64TestData))]
         public void UInt64Test(ulong value)
         {
-            DoWorks(value, x => StableKbin.Converters.U64ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.U64ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.U64ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    U64Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => U64Converter.Instance.Serialize(bytes));
+                U64Converter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(SingleTestData))]
         public void SingleTest(float value)
         {
-            DoWorks(value, x => StableKbin.Converters.SingleToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.SingleToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.SingleToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    FloatConverter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => FloatConverter.Instance.Serialize(bytes));
+                FloatConverter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(DoubleTestData))]
         public void DoubleTest(double value)
         {
-            DoWorks(value, x => StableKbin.Converters.DoubleToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.DoubleToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.DoubleToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    DoubleConverter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => DoubleConverter.Instance.Serialize(bytes));
+                DoubleConverter.Instance);
         }
 
         [Theory]
         [ClassData(typeof(Ip4TestData))]
         public void Ip4Test(string value)
         {
-            DoWorks(value, x => StableKbin.Converters.Ip4ToBytes(x.AsSpan()).ToArray(),
+            CompareWithStableConverter(value, x => StableKbin.Converters.Ip4ToBytes(x.AsSpan()).ToArray(),
                 x => StableKbin.Converters.Ip4ToString(x),
-                str =>
-                {
-                    var builder = new ValueListBuilder<byte>(stackalloc byte[4]);
-                    Ip4Converter.Instance.Deserialize(ref builder, str.AsSpan());
-                    return builder.AsSpan().ToArray();
-                }, bytes => Ip4Converter.Instance.Serialize(bytes));
+                Ip4Converter.Instance);
         }
 
-        private static void DoWorks(object value,
+        private static void CompareWithStableConverter(object value,
             Func<string, byte[]> toBytesOld,
             Func<byte[], string> toStringOld,
-            Func<string, byte[]> toBytesNew,
-            Func<byte[], string> toStringNew)
+            ITypeConverter converter)
         {
             var str = value.ToString();
 
             var bytes = toBytesOld(str);
-            var bytes2 = toBytesNew(str);
+            var bytes2 = new byte[bytes.Length];
+            Assert.Equal(bytes.Length, converter.Deserialize(bytes2, str.AsSpan()));
 
             var output = toStringOld(bytes);
-            var output2 = toStringNew(bytes2);
+            var output2 = converter.Serialize(bytes2);
 
             Assert.Equal(bytes, bytes2);
             Assert.Equal(output, output2);

@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Buffers;
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using KbinXml.Net.Utils;
@@ -11,7 +10,6 @@ namespace KbinXml.Net.Internal.Writers;
 internal ref partial struct DataWriter : IKBinWriter, IDisposable
 {
     internal readonly RecyclableMemoryStream Stream;
-    private readonly bool _zeroFillGap;
     private readonly Encoding _encoding;
     private readonly bool _disposeStream;
 
@@ -27,7 +25,6 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
 
     public DataWriter(bool zeroFillGap, Encoding encoding, int capacity = 0)
     {
-        _zeroFillGap = zeroFillGap;
         _encoding = encoding;
         Stream = KbinConverter.RecyclableMemoryStreamManager.GetStream("wd", capacity);
         _disposeStream = true;
@@ -36,102 +33,69 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
 
     public DataWriter(bool zeroFillGap, Encoding encoding, RecyclableMemoryStream stream)
     {
-        _zeroFillGap = zeroFillGap;
         _encoding = encoding;
         Stream = stream;
         _writeContextManager = new WriteContextManager(zeroFillGap, Stream);
     }
 
-#if !NETSTANDARD2_0
-    [SkipLocalsInit]
-#endif
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WritePrimitive(NodeType type, ReadOnlySpan<char> value, ReadOnlySpan<char> arrayCount, bool strict)
     {
-        if (type.IsScalar(!arrayCount.IsEmpty))
+        var isArray = !arrayCount.IsEmpty;
+        if (type.IsScalar(isArray))
         {
-            WriteScalar(type, value);
+            // 1/2 字节类型需走 8/16-bit 对齐回填，先在栈上序列化；其余直接写入 32-bit 缓冲区
+            var bytes = type.Size < 4
+                ? stackalloc byte[type.Size]
+                : _writeContextManager.BeginWrite32(type.Size);
+            try
+            {
+                type.Converter.Deserialize(bytes, value);
+            }
+            catch (Exception e)
+            {
+                throw new KbinException(
+                    $"Error while writing data '{value.ToString()}'. See InnerException for more information.", e);
+            }
+
+            if (type.Size < 4)
+                WriteBytes(bytes);
+            else
+                _writeContextManager.EndWrite32();
             return;
         }
 
-        var requiredBytes = (uint)type.ElementSize;
+        WriteValues(type, value, arrayCount, strict);
+    }
+
+    private void WriteValues(NodeType type, ReadOnlySpan<char> value, ReadOnlySpan<char> arrayCount, bool strict)
+    {
+        Span<byte> destination;
         if (!arrayCount.IsEmpty)
         {
             if (!ParseHelper.TryParseUInt32(arrayCount, out var count))
-            {
                 throw new KbinException($"Invalid array count: {arrayCount.ToString()}");
-            }
+            // 预留 4 字节长度头和最多 3 字节对齐填充，防止总长度溢出 int.MaxValue
+            if (count > (int.MaxValue - sizeof(int) - 3) / type.ElementSize)
+                throw new KbinException("Required bytes exceed maximum array size");
 
-            requiredBytes *= count;
-            WriteU32(requiredBytes);
+            destination = BeginLengthPrefixed((int)count * type.ElementSize);
         }
-
-        if (requiredBytes > int.MaxValue)
+        else if (type.ElementSize == 2)
         {
-            throw new KbinException("Required bytes exceed maximum array size");
+            // 2 字节向量（如 2s8 / 2u8）按 16-bit 对齐写入
+            Span<byte> pair = stackalloc byte[2];
+            type.ParseValues(pair, value, arrayCount, strict);
+            Write16BitAligned(pair);
+            return;
         }
-
-        var iRequiredBytes = (int)requiredBytes;
-        // 避免小数组的堆分配
-        byte[]? arr = null;
-        var span = iRequiredBytes <= Constants.MaxStackLength
-            ? stackalloc byte[iRequiredBytes]
-            : (arr = ArrayPool<byte>.Shared.Rent(iRequiredBytes)).AsSpan(0, iRequiredBytes);
-
-        var builder = new ValueListBuilder<byte>(span);
-
-        try
+        else
         {
-            if (value.IsEmpty && strict && iRequiredBytes > 0)
-                throw new KbinException($"Node requires {iRequiredBytes} bytes but has no text value.");
-
-            var bytesWritten = type.ParseValues(ref builder, arrayCount, value,
-                iRequiredBytes, strict);
-            // 处理可能的字节数不足情况
-            if (bytesWritten != iRequiredBytes)
-            {
-                if (strict)
-                {
-                    throw new KbinArrayCountMissMatchException(arrayCount.ToString(),
-                        builder.Length / type.Size);
-                }
-
-                // 填充剩余字节
-                builder.AppendZeros(iRequiredBytes - bytesWritten);
-            }
-
-            // 数组固定按 32-bit 对齐，单个向量仍按总字节数对齐
-            var builderSpan = builder.AsSpan();
-            if (!arrayCount.IsEmpty)
-            {
-                Write32BitAligned(builderSpan);
-            }
-            else
-            {
-                WriteBytes(builderSpan);
-            }
-        }
-        finally
-        {
-            builder.Dispose();
-            if (arr != null) ArrayPool<byte>.Shared.Return(arr);
-        }
-    }
-
-    private void WriteScalar(NodeType type, ReadOnlySpan<char> value)
-    {
-        Span<byte> buffer = stackalloc byte[type.Size];
-        try
-        {
-            type.Converter.Deserialize(buffer, value);
-        }
-        catch (Exception e)
-        {
-            throw new KbinException(
-                $"Error while writing data '{value.ToString()}'. See InnerException for more information.",
-                e);
+            destination = _writeContextManager.BeginWrite32(type.ElementSize);
         }
 
-        WriteBytes(buffer);
+        type.ParseValues(destination, value, arrayCount, strict);
+        _writeContextManager.EndWrite32();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -172,12 +136,7 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
         var byteCount = _encoding.GetByteCount(value);
         var length = byteCount + 1;
 
-        // 先写入长度
-        WriteU32((uint)length);
-
-        var alignedLength = _zeroFillGap ? (length + 3) & ~3 : length;
-
-        var buffer = _writeContextManager.BeginWrite32Sequential(alignedLength);
+        var buffer = BeginLengthPrefixed(length);
 #if !NETSTANDARD2_0 && !NETFRAMEWORK
         var bytesWritten = _encoding.GetBytes(value, buffer);
 #else
@@ -188,19 +147,7 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
             rentedArray.Array.AsSpan(0, bytesEncoded).CopyTo(buffer);
         }
 #endif
-        if (_zeroFillGap)
-        {
-            // 同时写入结尾的0字节和padding字节
-            var clearLength = alignedLength - bytesWritten;
-            Debug.Assert(clearLength > 0); // clearLength总是大于0
-
-            buffer.Slice(bytesWritten, clearLength).Clear();
-        }
-        else
-        {
-            buffer[bytesWritten] = 0; // 添加结尾的0字节
-        }
-
+        buffer[bytesWritten] = 0;
         _writeContextManager.EndWrite32();
     }
 
@@ -210,27 +157,21 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
         // 计算二进制数据的长度（每两个字符表示一个字节）
         var length = value.Length >> 1;
 
-        // 先写入长度
-        WriteU32((uint)length);
-
-        var alignedLength = _zeroFillGap ? (length + 3) & ~3 : length;
-
-        var buffer = _writeContextManager.BeginWrite32Sequential(alignedLength);
+        var buffer = BeginLengthPrefixed(length);
 #if NET9_0_OR_GREATER
         Convert.FromHexString(value, buffer, out _, out _);
 #else
-        HexConverter.TryDecodeFromUtf16(value, buffer.Slice(0, length));
+        HexConverter.TryDecodeFromUtf16(value, buffer);
 #endif
-        if (_zeroFillGap)
-        {
-            var padding = alignedLength - length;
-            if (padding != 0)
-            {
-                buffer.Slice(length, padding).Clear();
-            }
-        }
-
         _writeContextManager.EndWrite32();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Span<byte> BeginLengthPrefixed(int length)
+    {
+        var buffer = _writeContextManager.BeginWrite32(sizeof(int) + length);
+        BitConverterHelper.WriteBeBytes(buffer, length);
+        return buffer.Slice(sizeof(int));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

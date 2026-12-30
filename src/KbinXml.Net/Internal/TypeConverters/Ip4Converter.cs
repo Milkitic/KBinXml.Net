@@ -27,23 +27,6 @@ internal sealed class Ip4Converter : ITypeConverter
         return bytes.Length; // 返回 4（IPv4 地址为 4 个字节）
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)] // todo: loop here
-    public int Deserialize(ref ValueListBuilder<byte> builder, ReadOnlySpan<char> str)
-    {
-        var bytes = IPAddress.Parse(str
-#if !NET8_0_OR_GREATER
-                .ToString()
-#endif
-        ).GetAddressBytes();
-
-        for (int i = 0; i < bytes.Length; i++)
-        {
-            builder.Append(bytes[i]);
-        }
-
-        return bytes.Length; // 返回 4（IPv4 地址为 4 个字节）
-    }
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public string Serialize(ReadOnlySpan<byte> span)
     {

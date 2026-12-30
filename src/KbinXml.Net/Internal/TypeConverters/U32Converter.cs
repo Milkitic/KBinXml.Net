@@ -20,14 +20,6 @@ internal sealed class U32Converter : ITypeConverter
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Deserialize(ref ValueListBuilder<byte> builder, ReadOnlySpan<char> str)
-    {
-        var numberStyle = ConvertHelper.GetNumberStyle(str, out str);
-        return BitConverterHelper.WriteBeBytes(ref builder, ParseHelper.ParseUInt32(str, numberStyle));
-        // 返回 4（大端字节序写入 4 个字节）
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public string Serialize(ReadOnlySpan<byte> span)
     {
         return BitConverterHelper.ToBeUInt32(span).ToString();

@@ -21,14 +21,6 @@ internal sealed class U8Converter : ITypeConverter
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Deserialize(ref ValueListBuilder<byte> builder, ReadOnlySpan<char> str)
-    {
-        var numberStyle = ConvertHelper.GetNumberStyle(str, out str);
-        builder.Append(ParseHelper.ParseByte(str, numberStyle));
-        return 1; // 写入 1 个字节
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public string Serialize(ReadOnlySpan<byte> span)
     {
         return span[0].ToString();

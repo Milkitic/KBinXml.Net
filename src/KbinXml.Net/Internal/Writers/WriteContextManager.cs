@@ -1,23 +1,16 @@
 ﻿using System;
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using KbinXml.Net.Utils;
 using Microsoft.IO;
 
 namespace KbinXml.Net.Internal.Writers;
 
-internal ref partial struct WriteContextManager
+internal ref struct WriteContextManager
 {
-    private static readonly byte[] PaddingBytes = [0, 0, 0];
-
     private readonly bool _zeroFillGap;
     private readonly RecyclableMemoryStream _stream;
-    private DataPositionTracker _tracker;
-
-    private int _currentWriteSize;
-    private int _streamPositionShift;
-
-    private long _savedStreamPosition;
-    private int _advanceHint;
+    private DataPositionTracker _positions;
+    private int _advance;
 
     public WriteContextManager(bool zeroFillGap, RecyclableMemoryStream stream)
     {
@@ -26,161 +19,102 @@ internal ref partial struct WriteContextManager
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WriteCoreAppend(scoped ReadOnlySpan<byte> span)
+    public void Write8(byte value)
     {
-        _stream.Write(span);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WriteCoreAppend(byte value)
-    {
-        _stream.WriteByte(value);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WriteCoreAt(scoped ReadOnlySpan<byte> span, int position)
-    {
-        _savedStreamPosition = _stream.Position;
-        _stream.Position = position;
-        _stream.Write(span);
-        _stream.Position = _savedStreamPosition;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WriteCoreAt(byte value, int position)
-    {
-        _savedStreamPosition = _stream.Position;
-        _stream.Position = position;
-        _stream.WriteByte(value);
-        _stream.Position = _savedStreamPosition;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WriteCoreWithGap(scoped ReadOnlySpan<byte> span, int streamPositionShift, int currentWriteSize)
-    {
-        var stream = _stream;
-        var buffer = AllocateWriteBufferWithGap(stream, streamPositionShift, currentWriteSize, out var advanceHint);
-        span.CopyTo(buffer);
-        stream.Advance(advanceHint);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WriteCoreWithGap(byte value, int streamPositionShift, int currentWriteSize)
-    {
-        var stream = _stream;
-        var buffer = AllocateWriteBufferWithGap(stream, streamPositionShift, currentWriteSize, out var advanceHint);
-        buffer[0] = value;
-        stream.Advance(advanceHint);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Span<byte> AllocateWriteBuffer()
-    {
-        Debug.Assert(_streamPositionShift >= 0);
-
-        if (_streamPositionShift == 0)
+        // offset 落在流尾之前时需要回填，写完后恢复 Position 到流尾
+        var offset = _positions.Take8();
+        var end = (int)_stream.Length;
+        if (offset == end)
         {
-            _advanceHint = _currentWriteSize;
-            return _stream.GetSpan(_currentWriteSize); // 外部按需进行size切片，提升性能
+            _stream.WriteByte(value);
         }
-
-        return AllocateWriteBufferWithGap();
+        else if (offset < end)
+        {
+            _stream.Position = offset;
+            _stream.WriteByte(value);
+            _stream.Position = end;
+        }
+        else
+        {
+            var gap = offset - end;
+            _stream.GetSpan(gap + 1)[gap] = value;
+            _stream.Advance(gap + 1);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Span<byte> AllocateWriteBufferWithGap()
+    public void Write16(scoped ReadOnlySpan<byte> span)
     {
-        return AllocateWriteBufferWithGap(_stream, _streamPositionShift, _currentWriteSize, out _advanceHint);
+        var offset = _positions.Take16();
+        var end = (int)_stream.Length;
+        if (offset == end)
+        {
+            _stream.Write(span);
+        }
+        else if (offset < end)
+        {
+            _stream.Position = offset;
+            _stream.Write(span);
+            _stream.Position = end;
+        }
+        else
+        {
+            var gap = offset - end;
+            span.CopyTo(_stream.GetSpan(gap + 2).Slice(gap));
+            _stream.Advance(gap + 2);
+        }
     }
 
-    /// <summary>
-    /// Slow path buffer allocation with stream seek
-    /// </summary>
-    /// <param name="position"></param>
-    /// <returns></returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Span<byte> AllocateWriteBufferWithSeek(int position)
+    public void Write32(uint value)
     {
-        _savedStreamPosition = _stream.Position;
-        _advanceHint = _currentWriteSize;
-        _stream.Position = position;
-        var span = _stream.GetSpan(_currentWriteSize);
-        return span; // 外部按需进行size切片，提升性能
+        BitConverterHelper.WriteBeBytes(BeginWrite32(sizeof(uint)), value);
+        EndWrite32();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void FinalizeWrite32()
+    public void Write32(scoped ReadOnlySpan<byte> span)
     {
-        _tracker.Take32(_currentWriteSize);
+        span.CopyTo(BeginWrite32(span.Length));
+        EndWrite32();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int ComputePositionShift(int pointer)
+    public Span<byte> BeginWrite32(int size)
     {
-        return pointer - (int)_stream.Length;
+        // 跳过前面预留给 8/16-bit 回填的空洞
+        var gap = _positions.Take32(size) - (int)_stream.Length;
+        var paddedSize = _zeroFillGap ? DataPositionTracker.AlignedSize(size) : size;
+        _advance = gap + paddedSize;
+        var buffer = _stream.GetSpan(_advance).Slice(gap, paddedSize);
+        if (size != paddedSize)
+            buffer.Slice(size).Clear();
+        return buffer.Slice(0, size);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Span<byte> AllocateWriteBufferWithGap(RecyclableMemoryStream stream, int streamPositionShift, int currentWriteSize, out int advanceHint)
-    {
-        advanceHint = streamPositionShift + currentWriteSize;
-        var span = stream.GetSpan(advanceHint);
-        // 关键优化点：
-        // 不在这里执行 span.Slice(0, streamPositionShift).Clear()。
-        // 这样Hot Path上没有任何 Clear() 操作，同时会在流中留下脏数据（例如 [FFEE ?? ?? ABCD]）
-        // 脏数据将由 FinalizeData() 或外部（WriteString、WriteBinary）负责
-        return span.Slice(streamPositionShift); // 外部按需进行size切片，提升性能
-    }
+    public void EndWrite32() => _stream.Advance(_advance);
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void FinalizeData()
     {
-        var length = _stream.Length;
         if (_zeroFillGap)
         {
-            if (_tracker.Pos8 != length)
-            {
-                WriteAlignmentPadding(_tracker.Pos8);
-            }
-
-            if (_tracker.Pos16 != length)
-            {
-                WriteAlignmentPadding(_tracker.Pos16);
-            }
+            // 所有写入完成后，将 8/16-bit 槽位中未填满的尾部补零
+            PadAt(_positions.Pos8);
+            PadAt(_positions.Pos16);
         }
 
-        if (_stream.Position != length)
-        {
-            _stream.Position = length;
-        }
-
-        WriteAlignmentPadding();
+        _stream.Position = _stream.Length;
+        PadAt((int)_stream.Length);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-#if !NETSTANDARD2_0
-    [SkipLocalsInit]
-#endif
-    private void WriteAlignmentPadding(long position)
+    private void PadAt(int offset)
     {
-        var posIndex = position & 3;
-        if (posIndex == 0) return;
+        var padding = DataPositionTracker.AlignedSize(offset) - offset;
+        if (padding == 0) return;
 
-        _stream.Position = position;
-        var paddingLength = 4 - (int)posIndex;
-        _stream.Write(PaddingBytes.AsSpan(0, paddingLength));
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-#if !NETSTANDARD2_0
-    [SkipLocalsInit]
-#endif
-    private void WriteAlignmentPadding()
-    {
-        var remainder = (int)(_stream.Length & 3);
-        if (remainder == 0) return;
-
-        var paddingLength = 4 - remainder;
-        _stream.Write(PaddingBytes.AsSpan(0, paddingLength));
+        _stream.Position = offset;
+        _stream.GetSpan(padding).Slice(0, padding).Clear();
+        _stream.Advance(padding);
     }
 }

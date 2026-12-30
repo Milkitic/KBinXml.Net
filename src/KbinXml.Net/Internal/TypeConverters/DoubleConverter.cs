@@ -19,13 +19,6 @@ internal sealed class DoubleConverter : ITypeConverter
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Deserialize(ref ValueListBuilder<byte> builder, ReadOnlySpan<char> str)
-    {
-        return BitConverterHelper.WriteBeBytes(ref builder, ParseHelper.ParseDouble(str, ConvertHelper.UsNumberFormat));
-        // 返回 8（大端字节序写入 8 个字节）
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public string Serialize(ReadOnlySpan<byte> span)
     {
         return BitConverterHelper.ToBeDouble(span).ToString("0.000000"); // 保留 6 位小数

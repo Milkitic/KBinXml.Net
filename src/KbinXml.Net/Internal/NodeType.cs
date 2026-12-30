@@ -30,45 +30,42 @@ internal sealed class NodeType
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsScalar(bool isArray) => !isArray && Count == 1;
 
-    public int ParseValues(ref ValueListBuilder<byte> builder,
-        ReadOnlySpan<char> arrayCountSpan,
-        ReadOnlySpan<char> pendingValueSpan,
-        int requiredBytes, bool strictMode)
+    public void ParseValues(Span<byte> destination, ReadOnlySpan<char> text,
+        ReadOnlySpan<char> arrayCount, bool strict)
     {
-        int bytesWritten = 0;
-        var valueEnumerator = pendingValueSpan.SpanSplit(' ');
-        foreach (var s in valueEnumerator)
+        if (text.IsEmpty && strict && !destination.IsEmpty)
+            throw new KbinException($"Node requires {destination.Length} bytes but has no text value.");
+
+        var converter = Converter;
+        var offset = 0;
+        foreach (var token in text.SpanSplit(' '))
         {
             try
             {
-                if (bytesWritten == requiredBytes)
+                if (offset == destination.Length)
                 {
-                    if (strictMode)
-                    {
-                        throw new KbinArrayCountMissMatchException(arrayCountSpan.ToString(),
-                            pendingValueSpan.ToString().Split(' ').Length);
-                    }
+                    if (strict)
+                        throw new KbinArrayCountMissMatchException(arrayCount.ToString(), text.ToString().Split(' ').Length);
 
                     break;
                 }
 
-                var add = Converter.Deserialize(ref builder, s);
-                if (add < Size)
-                {
-                    builder.AppendZeros(Size - add);
-                }
-
-                bytesWritten += Size;
+                converter.Deserialize(destination.Slice(offset, Size), token);
+                offset += Size;
             }
             catch (Exception e)
             {
                 throw new KbinException(
-                    $"Error while writing data '{s.ToString()}'. See InnerException for more information.",
-                    e);
+                    $"Error while writing data '{token.ToString()}'. See InnerException for more information.", e);
             }
         }
 
-        return bytesWritten;
+        if (offset == destination.Length) return;
+        if (strict)
+            throw new KbinArrayCountMissMatchException(arrayCount.ToString(), offset / Size);
+
+        // 非严格模式下，缺失的尾部元素补零
+        destination.Slice(offset).Clear();
     }
 
 #if NET8_0_OR_GREATER
@@ -78,8 +75,7 @@ internal sealed class NodeType
     {
         var converter = Converter;
         var builder = new ValueStringBuilder(stackalloc char[Constants.MaxStackLength]);
-        var loopCount = byteCount / Size;
-        for (var i = 0; i < loopCount; i++)
+        for (var i = 0; i < byteCount / Size; i++)
         {
             if (i != 0) builder.Append(' ');
             var value = source.Slice(i * Size, Size);

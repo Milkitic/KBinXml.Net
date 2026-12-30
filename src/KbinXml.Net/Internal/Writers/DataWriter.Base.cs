@@ -29,10 +29,9 @@ internal partial struct DataWriter
     [Obsolete]
     public void WriteS16(short value)
     {
-        const int size = sizeof(short);
-        var buffer = _writeContextManager.BeginWrite16(size);
+        Span<byte> buffer = stackalloc byte[2];
         BitConverterHelper.WriteBeBytes(buffer, value);
-        _writeContextManager.EndWrite16();
+        _writeContextManager.Write16(buffer);
     }
 
     /// <summary>
@@ -42,10 +41,9 @@ internal partial struct DataWriter
     [Obsolete]
     public void WriteU16(ushort value)
     {
-        const int size = sizeof(ushort);
-        var buffer = _writeContextManager.BeginWrite16(size);
+        Span<byte> buffer = stackalloc byte[2];
         BitConverterHelper.WriteBeBytes(buffer, value);
-        _writeContextManager.EndWrite16();
+        _writeContextManager.Write16(buffer);
     }
 
     /// <summary>
@@ -92,20 +90,4 @@ internal partial struct DataWriter
         BitConverterHelper.WriteBeBytes(buffer, value);
         _writeContextManager.EndWrite32();
     }
-
-    //private void Write16BitAlignedInternal<T>(T value) where T : unmanaged
-    //{
-    //    const int size = 2; // sizeof(short) or sizeof(ushort)
-    //    var buffer = _writeContextManager.BeginWrite16(size);
-    //    BitConverterHelper.WriteBeBytesT(buffer, value);
-    //    _writeContextManager.EndWrite16();
-    //}
-
-    //private void Write32BitAlignedInternal<T>(T value) where T : unmanaged
-    //{
-    //    int size = Unsafe.SizeOf<T>();
-    //    var buffer = _writeContextManager.BeginWrite32(size);
-    //    BitConverterHelper.WriteBeBytesT(buffer, value);
-    //    _writeContextManager.EndWrite32();
-    //}
 }
