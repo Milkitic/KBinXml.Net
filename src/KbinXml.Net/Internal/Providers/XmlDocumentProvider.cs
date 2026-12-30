@@ -40,24 +40,35 @@ internal sealed class XmlDocumentProvider : WriterProvider
         _nodeStack.Peek().Attributes!.Append(attr);
     }
 
+    public override void WriteLeaf(string name, string type, string value)
+    {
+        var node = _xmlDocument.CreateElement(KbinConverter.GetRepairedName(name, _readOptions.RepairedPrefix));
+        var attribute = _xmlDocument.CreateAttribute(string.Empty, Constants.TypeAttribute, string.Empty);
+        attribute.AppendChild(_xmlDocument.CreateTextNode(type));
+        node.Attributes.Append(attribute);
+        node.AppendChild(_xmlDocument.CreateTextNode(value));
+        _nodeStack.Peek().AppendChild(node);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override void WriteStartElement(string elementName)
     {
-        var current = _nodeStack.Peek();
         var node = _xmlDocument.CreateElement(KbinConverter.GetRepairedName(elementName, _readOptions.RepairedPrefix));
-        current.AppendChild(node);
         _nodeStack.Push(node);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override void WriteEndElement()
     {
-        _nodeStack.Pop();
+        // 关闭时再挂到父节点，避免 AppendChild 对整条祖先链做循环引用检查。
+        var node = _nodeStack.Pop();
+        _nodeStack.Peek().AppendChild(node);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override object GetResult()
     {
+        while (_nodeStack.Count > 1) WriteEndElement();
         return _xmlDocument;
     }
 }
