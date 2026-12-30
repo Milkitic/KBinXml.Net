@@ -504,6 +504,11 @@ public static partial class KbinConverter
         public void EndElement()
         {
             FlushPendingData();
+            WriteEndMarker();
+        }
+
+        public void WriteEndMarker()
+        {
             NodeWriter.WriteU8((byte)ControlType.NodeEnd | Constants.ArrayFlag);
         }
 

@@ -34,7 +34,6 @@ public static partial class KbinConverter
         public override void WriteStartElement(string? prefix, string localName, string? ns)
         {
             FlushStart();
-            Context.FlushPendingData();
             _element = Name(prefix, localName);
         }
 
@@ -47,22 +46,24 @@ public static partial class KbinConverter
         {
             if (_attribute != null)
                 Context.AddAttribute(_attribute, text ?? string.Empty);
-            else
+            else if (Context.Type != null)
                 Context.PendingValue = text.AsMemory();
         }
 
-        // KBin 的节点头依赖 __type 和 __count，必须等属性全部到齐后再写。
+        // 首个子元素或结束事件到来时，当前元素的类型、属性和文本才全部确定。
+        // 只在此处提交一次，后续兄弟节点或父元素结束时无需再刷新。
         private void FlushStart()
         {
             if (_element == null) return;
             Context.StartElement(_element);
+            Context.FlushPendingData();
             _element = null;
         }
 
         public override void WriteEndElement()
         {
             FlushStart();
-            Context.EndElement();
+            Context.WriteEndMarker();
         }
 
         public override void WriteFullEndElement() => WriteEndElement();
