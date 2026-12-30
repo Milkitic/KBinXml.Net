@@ -30,6 +30,20 @@ public class CodecPathTests
         Assert.IsType<OverflowException>(error.InnerException);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InterleavedSmallValues_BackfillAcrossStreamBlocks(bool zeroFill)
+    {
+        var large = new string('a', 300001);
+        var source = $"<r><a __type=\"u8\">11</a><b __type=\"u16\">1234</b>" +
+                     $"<s __type=\"str\">{large}</s><c __type=\"u8\">22</c>" +
+                     "<d __type=\"u16\">4567</d><e __type=\"s32\">-3</e></r>";
+        var bytes = KbinConverter.Write(source, Utf8, new WriteOptions { ZeroFillGap = zeroFill });
+        var xml = KbinConverter.ReadXmlLinq(bytes);
+        Assert.True(XNode.DeepEquals(XDocument.Parse(source), xml));
+    }
+
     [Fact]
     public void BatchedLeaves_RespectEscapingAndStringCacheCollisions()
     {
