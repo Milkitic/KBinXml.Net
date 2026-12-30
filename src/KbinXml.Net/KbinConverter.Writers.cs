@@ -210,7 +210,9 @@ public static partial class KbinConverter
         var context = new WriteContext(encoding, writeOptions);
         try
         {
-            if (source is XmlDocument document)
+            if (source is XContainer linq)
+                WriteTree(ref context, linq);
+            else if (source is XmlDocument document)
                 WriteTree(ref context, document);
             else
                 WriteXml(ref context, source, encoding);
@@ -232,12 +234,8 @@ public static partial class KbinConverter
         var settings = new XmlReaderSettings { IgnoreWhitespace = true };
         using var text = source is string xml ? new StringReader(xml) : null;
         using var bytes = source is byte[] data ? new MemoryStream(data) : null;
-        using XmlReader reader = source switch
-        {
-            XContainer tree => tree.CreateReader(),
-            string => XmlReader.Create(text!, settings),
-            _ => XmlReader.Create(bytes ?? (Stream)source, settings)
-        };
+        using var reader = text != null ? XmlReader.Create(text, settings)
+            : XmlReader.Create(bytes ?? (Stream)source, settings);
         var repairedPrefix = context.WriteOptions.RepairedPrefix;
         // 将保留属性名原子化到 NameTable，后续可用 ReferenceEquals 快速匹配
         var nameTable = reader.NameTable;
