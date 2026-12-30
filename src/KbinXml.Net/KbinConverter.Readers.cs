@@ -177,9 +177,9 @@ public static partial class KbinConverter
                 var nodeTypeResult = readContext.NodeReader.ReadU8();
                 var bNodeType = nodeTypeResult.Value;
 
-                //Array flag is on the second bit
-                var isArray = (bNodeType & 0x40) > 0;
-                bNodeType = (byte)(bNodeType & ~0x40);
+                // 清除 0x40 数组标志位（0xFE / 0xFF 控制码也依赖此掩码还原）
+                var isArray = (bNodeType & Constants.ArrayFlag) > 0;
+                bNodeType = (byte)(bNodeType & ~Constants.ArrayFlag);
                 if (IsControlType(bNodeType))
                 {
 #if USELOG
@@ -329,7 +329,7 @@ public static partial class KbinConverter
 #endif
             WriterProvider.WriteStartElement(elementName);
 
-            WriterProvider.WriteStartAttribute("__type");
+            WriterProvider.WriteStartAttribute(Constants.TypeAttribute);
             WriterProvider.WriteAttributeValue(propertyType.Name);
             WriterProvider.WriteEndAttribute();
 
@@ -383,8 +383,8 @@ public static partial class KbinConverter
 #if USELOG
             Logger.LogAttributeValue(value, valueResult.ReadStatus.Offset, valueResult.ReadStatus.Flag);
 #endif
-            // Size has been written below
-            if (CurrentType != "bin" || attr != "__size")
+            // bin 节点的 __size 已在 ProcessBinaryType 中写入，跳过重复属性
+            if (CurrentType != "bin" || attr != Constants.SizeAttribute)
             {
                 WriterProvider.WriteStartAttribute(attr);
                 WriterProvider.WriteAttributeValue(value);
@@ -404,7 +404,7 @@ public static partial class KbinConverter
         private void ProcessBinaryType(int arraySize)
         {
             var upper = _readOptions.BinaryUppercase;
-            WriterProvider.WriteStartAttribute("__size");
+            WriterProvider.WriteStartAttribute(Constants.SizeAttribute);
             WriterProvider.WriteAttributeValue(arraySize.ToString());
             WriterProvider.WriteEndAttribute();
             var valueReadResult = DataReader.ReadBinary(arraySize, upper);
@@ -422,7 +422,7 @@ public static partial class KbinConverter
             if (isArray)
             {
                 var size = (arraySize / (propertyType.Size * propertyType.Count)).ToString();
-                WriterProvider.WriteStartAttribute("__count");
+                WriterProvider.WriteStartAttribute(Constants.CountAttribute);
                 WriterProvider.WriteAttributeValue(size);
                 WriterProvider.WriteEndAttribute();
             }

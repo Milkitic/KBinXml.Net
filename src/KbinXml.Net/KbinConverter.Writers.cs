@@ -227,10 +227,11 @@ public static partial class KbinConverter
 
         var repairedPrefix = writeOptions.RepairedPrefix;
 
+        // 将保留属性名原子化到 NameTable，后续可用 ReferenceEquals 快速匹配
         var nameTable = reader.NameTable;
-        context.NameType = nameTable.Add("__type");
-        context.NameCount = nameTable.Add("__count");
-        context.NameSize = nameTable.Add("__size");
+        context.NameType = nameTable.Add(Constants.TypeAttribute);
+        context.NameCount = nameTable.Add(Constants.CountAttribute);
+        context.NameSize = nameTable.Add(Constants.SizeAttribute);
 
         while (reader.Read())
         {
@@ -239,7 +240,7 @@ public static partial class KbinConverter
 
         context.FlushPendingData();
 
-        context.NodeWriter.WriteU8(255);
+        context.NodeWriter.WriteU8((byte)ControlType.FileEnd | Constants.ArrayFlag);
         context.NodeWriter.Pad();
         context.DataWriter.FinalizeData();
 
@@ -258,7 +259,7 @@ public static partial class KbinConverter
                 break;
             case XmlNodeType.EndElement:
                 context.FlushPendingData();
-                context.NodeWriter.WriteU8(0xFE);
+                context.NodeWriter.WriteU8((byte)ControlType.NodeEnd | Constants.ArrayFlag);
                 break;
             default:
                 //Console.WriteLine("Other node {0} with value {1}",
@@ -288,14 +289,14 @@ public static partial class KbinConverter
             context.TypeId = typeId;
             code = typeId;
             if (!context.ArrayCountSpan.IsEmpty)
-                code |= 0x40;
+                code |= Constants.ArrayFlag;
         }
         context.NodeWriter.WriteNode(code, GetActualName(reader.Name, repairedPrefix));
 
         if (reader.IsEmptyElement)
         {
             context.FlushPendingData();
-            context.NodeWriter.WriteU8(0xFE);
+            context.NodeWriter.WriteU8((byte)ControlType.NodeEnd | Constants.ArrayFlag);
         }
     }
 
@@ -321,6 +322,7 @@ public static partial class KbinConverter
             }
             else if (ReferenceEquals(localNameRef, context.NameSize))
             {
+                // __size 忽略，写入时按实际二进制长度计算
             }
             else
             {
