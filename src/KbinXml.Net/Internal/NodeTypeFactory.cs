@@ -8,7 +8,11 @@ namespace KbinXml.Net.Internal;
 internal static class NodeTypeFactory
 {
     private static readonly NodeType?[] ById = new NodeType?[64];
-    private static readonly List<NodeType>?[] ByInitial = new List<NodeType>?[128];
+    private static readonly List<NodeType>?[] ByName = new List<NodeType>?[256];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Bucket(ReadOnlySpan<char> name)
+        => (name[0] * 31 + name[1] * 13 + name[name.Length - 1]) & 255;
 
     public static readonly NodeType Binary;
     public static readonly NodeType String;
@@ -76,10 +80,10 @@ internal static class NodeTypeFactory
 
     private static NodeType Register(byte id, int size, int count, string name, ITypeConverter? converter = null)
     {
-        // 同时建立按 id（读）和按首字母分组（写）的索引
+        // 同时建立按 id（读）和按名称分组（写）的索引
         var type = new NodeType(id, size, count, name, converter);
         ById[id] = type;
-        (ByInitial[name[0]] ??= new List<NodeType>()).Add(type);
+        (ByName[Bucket(name.AsSpan())] ??= new List<NodeType>()).Add(type);
         return type;
     }
 
@@ -88,7 +92,7 @@ internal static class NodeTypeFactory
 
     public static NodeType? Find(ReadOnlySpan<char> name)
     {
-        if (name.IsEmpty || name[0] >= ByInitial.Length || ByInitial[name[0]] is not { } candidates)
+        if (name.Length < 2 || ByName[Bucket(name)] is not { } candidates)
             return null;
 
         foreach (var type in candidates)
