@@ -27,6 +27,43 @@ public class CodecPathTests
         string.Concat(Enumerable.Repeat("<v __type=\"u8\">17</v>", 20));
 
     [Theory]
+    [InlineData("<x __type=\"str\">猫 &amp; &lt; &gt; &apos; &quot; &amp;lt;</x>")]
+    [InlineData("<x __type=\"str\">&#x1f680; &amp; 🚀</x>")]
+    [InlineData("<a z=\"1\" b=\"2\"/><x __type=\"str\">a\r\nb</x>")]
+    [InlineData("<!-- comment --><x __type=\"str\"><![CDATA[x]]></x>")]
+    [InlineData("<x __type=\"str\" a=\"&quot;\">a&#10;b</x>")]
+    [InlineData("<x __type=\"s32\" __count=\"4\">-2147483648 0 +1 2147483647</x>")]
+    [InlineData("<x __type=\"u32\" __count=\"3\">0xFF 00001 4294967295</x>")]
+    [InlineData("<x __type=\"str\">  </x><x __type=\"str\"></x><y />")]
+    [InlineData("<x __type=\"str\">before<child />after</x>")]
+    [InlineData("<x xmlns:p=\"urn:test\" p:flag=\"a\" />")]
+    public void MemoryInputs_MatchXmlReader_AndOnlyCommitOnce(string body)
+    {
+        var xml = Prefix + body + "</root>";
+        var expected = WriteWithReader(xml);
+        var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(xml)).ToArray();
+        Assert.Equal(expected, KbinConverter.Write(xml, Utf8));
+        Assert.Equal(expected, KbinConverter.Write(bytes, Utf8));
+
+        using var output = new MemoryStream();
+        output.WriteByte(42);
+        Assert.Equal(expected.Length, KbinConverter.Write(bytes, output, Utf8));
+        Assert.Equal(new byte[] { 42 }.Concat(expected), output.ToArray());
+    }
+
+    [Fact]
+    public void DeepAndNonUtf8Inputs_FallBackToReader()
+    {
+        var xml = string.Concat(Enumerable.Repeat("<a>", 100)) + "<x __type=\"str\">猫</x>" +
+                  string.Concat(Enumerable.Repeat("</a>", 100));
+        var expected = WriteWithReader(xml);
+        var utf16 = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(xml)).ToArray();
+        Assert.Equal(expected, KbinConverter.Write(xml, Utf8));
+        Assert.Equal(expected, KbinConverter.Write(utf16, Utf8));
+        Assert.Equal(expected, KbinConverter.Write(XElement.Parse(xml), Utf8));
+    }
+
+    [Theory]
     [InlineData("s8", "128")]
     [InlineData("u8", "256")]
     [InlineData("s16", "32768")]
