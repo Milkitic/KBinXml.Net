@@ -2,7 +2,6 @@
 using System;
 using System.Buffers;
 using System.Text.Unicode;
-using System.Xml;
 using KbinXml.Net.Internal;
 
 namespace KbinXml.Net;
@@ -13,7 +12,7 @@ public static partial class KbinConverter
     // 从头交给 XmlReader；在整份文档匹配完成前绝不写入调用方的流。
     private static class SimpleXml
     {
-        // 超大文档避免租用与输入等长的字符缓冲区。
+        // 限制回退重读成本和 UTF-8 输入的转码缓冲区大小。
         private const int MaxLength = 16 * 1024 * 1024;
         public static bool IsCandidate(object source) =>
             source is string { Length: >= 4 and <= MaxLength }
@@ -24,23 +23,16 @@ public static partial class KbinConverter
 
         public static bool TryWrite(ref WriteContext context, object source)
         {
-            var length = source is string text ? text.Length : ((byte[])source).Length;
-            var chars = ArrayPool<char>.Shared.Rent(length);
+            if (source is string text)
+                return TryWriteDocument(ref context, text.AsMemory());
+
+            ReadOnlySpan<byte> input = (byte[])source;
+            if (input.StartsWith("\uFEFF"u8)) input = input[3..];
+            var chars = ArrayPool<char>.Shared.Rent(input.Length);
             try
             {
-                if (source is byte[] bytes)
-                {
-                    ReadOnlySpan<byte> input = bytes;
-                    if (input.StartsWith("\uFEFF"u8)) input = input[3..];
-                    if (Utf8.ToUtf16(input, chars, out _, out length, replaceInvalidSequences: false) != OperationStatus.Done)
-                        return false;
-                }
-                else
-                {
-                    ((string)source).CopyTo(chars);
-                }
-
-                return TryWriteDocument(ref context, chars, length);
+                return Utf8.ToUtf16(input, chars, out _, out var length, replaceInvalidSequences: false) == OperationStatus.Done
+                    && TryWriteDocument(ref context, chars.AsMemory(0, length));
             }
             finally
             {
@@ -48,10 +40,34 @@ public static partial class KbinConverter
             }
         }
 
-        private static bool TryWriteDocument(ref WriteContext context, char[] chars, int length)
+        // 只在当前文档中复用名称，命中时压缩名称缓存也能直接使用引用比较。
+        private readonly struct NameCache() : IDisposable
         {
-            ReadOnlySpan<char> xml = chars.AsSpan(0, length);
-            var names = new NameTable();
+            private const int Capacity = 512;
+            private readonly string?[] _slots = ArrayPool<string?>.Shared.Rent(Capacity);
+
+            public string Get(ReadOnlySpan<char> name)
+            {
+                // 探测次数设上限，避免大量不同名称将查找退化为线性扫描。
+                var hash = string.GetHashCode(name, StringComparison.Ordinal);
+                for (var i = 0; i < 8; i++)
+                {
+                    ref var slot = ref _slots[unchecked(hash + i) & (Capacity - 1)];
+                    if (slot == null) return slot = name.ToString();
+                    if (name.SequenceEqual(slot)) return slot;
+                }
+
+                return _slots[hash & (Capacity - 1)] = name.ToString();
+            }
+
+            public void Dispose() => ArrayPool<string?>.Shared.Return(_slots, clearArray: true);
+        }
+
+        private static bool TryWriteDocument(ref WriteContext context, ReadOnlyMemory<char> chars)
+        {
+            var xml = chars.Span;
+            var length = xml.Length;
+            using var names = new NameCache();
             Span<Range> open = stackalloc Range[64];
             var depth = 0;
             var pos = xml.StartsWith(Declaration) ? Declaration.Length : 0;
@@ -77,7 +93,7 @@ public static partial class KbinConverter
                     }
                     else
                     {
-                        context.PendingValue = chars.AsMemory(start, end);
+                        context.PendingValue = chars.Slice(start, end);
                     }
                 }
 
@@ -108,7 +124,7 @@ public static partial class KbinConverter
                 var nameStart = pos;
                 if (!ReadName(xml, ref pos)) return false;
                 open[depth++] = nameStart..pos;
-                var element = names.Add(chars, nameStart, pos - nameStart);
+                var element = names.Get(xml[nameStart..pos]);
                 context.FlushPendingData();
                 if (!ReadAttributes(ref context, xml, chars, names, ref pos)) return false;
                 context.StartElement(element);
@@ -133,8 +149,8 @@ public static partial class KbinConverter
             return true;
         }
 
-        private static bool ReadAttributes(ref WriteContext context, ReadOnlySpan<char> xml, char[] chars,
-            NameTable names, ref int pos)
+        private static bool ReadAttributes(ref WriteContext context, ReadOnlySpan<char> xml, ReadOnlyMemory<char> chars,
+            NameCache names, ref int pos)
         {
             if (xml[pos] is '>' or '/') return true;
 
@@ -162,8 +178,8 @@ public static partial class KbinConverter
             return start != pos;
         }
 
-        private static bool ReadAttributeList(ref WriteContext context, ReadOnlySpan<char> xml, char[] chars,
-            NameTable names, ref int pos)
+        private static bool ReadAttributeList(ref WriteContext context, ReadOnlySpan<char> xml, ReadOnlyMemory<char> chars,
+            NameCache names, ref int pos)
         {
             // 普通属性在输出时统一排序。按原始名称检查重复，避免前缀修复影响 XML 合法性判断。
             Span<Range> seen = stackalloc Range[16];
@@ -198,7 +214,7 @@ public static partial class KbinConverter
                 {
                     if (hasLength || size > 32) return false;
                     hasLength = true;
-                    if (name is Constants.CountAttribute) context.ArrayCount = chars.AsMemory(pos - size - 1, size);
+                    if (name is Constants.CountAttribute) context.ArrayCount = chars.Slice(pos - size - 1, size);
                 }
                 else
                 {
@@ -206,8 +222,8 @@ public static partial class KbinConverter
                     foreach (var range in seen[..count])
                         if (name.SequenceEqual(xml[range])) return false;
                     seen[count++] = start..(start + name.Length);
-                    var key = GetActualName(names.Add(chars, start, name.Length), context.WriteOptions.RepairedPrefix);
-                    context.PendingAttributes.Add(new PendingAttribute(key, chars.AsMemory(pos - size - 1, size)));
+                    var key = GetActualName(names.Get(name), context.WriteOptions.RepairedPrefix);
+                    context.PendingAttributes.Add(new PendingAttribute(key, chars.Slice(pos - size - 1, size)));
                 }
             }
 
