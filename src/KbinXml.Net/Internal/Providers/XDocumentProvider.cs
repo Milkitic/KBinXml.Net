@@ -7,6 +7,7 @@ namespace KbinXml.Net.Internal.Providers;
 
 internal sealed class XDocumentProvider : WriterProvider
 {
+    private static readonly XName TypeName = Constants.TypeAttribute;
     private readonly ReadOptions _readOptions;
     private readonly XDocument _xDocument;
     private readonly Stack<XContainer> _nodeStack = new();
@@ -37,14 +38,18 @@ internal sealed class XDocumentProvider : WriterProvider
         KbinConverter.Logger.LogXmlAttribute(name, value);
     }
 
+    public override void WriteLeaf(string name, string type, string value)
+    {
+        // 在挂到父节点之前完成属性和正文，避免反复向上查找变更监听器。
+        var node = new XElement(KbinConverter.GetRepairedName(name, _readOptions.RepairedPrefix), value);
+        node.Add(new XAttribute(TypeName, type));
+        _nodeStack.Peek().Add(node);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override void WriteStartElement(string elementName)
     {
-        var current = _nodeStack.Peek();
-
-        var node = new XElement(KbinConverter.GetRepairedName(elementName, _readOptions.RepairedPrefix));
-        current.Add(node);
-        _nodeStack.Push(node);
+        _nodeStack.Push(new XElement(KbinConverter.GetRepairedName(elementName, _readOptions.RepairedPrefix)));
         KbinConverter.Logger.LogXmlNodeStart(_nodeStack);
     }
 
@@ -52,12 +57,14 @@ internal sealed class XDocumentProvider : WriterProvider
     public override void WriteEndElement()
     {
         KbinConverter.Logger.LogXmlNodeEnd(_nodeStack);
-        _nodeStack.Pop();
+        var node = _nodeStack.Pop();
+        _nodeStack.Peek().Add(node);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override object GetResult()
     {
+        while (_nodeStack.Count > 1) WriteEndElement();
         return _xDocument;
     }
 }
