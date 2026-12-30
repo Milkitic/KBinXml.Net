@@ -155,21 +155,30 @@ public static partial class KbinConverter
         {
             if (xml[pos] is '>' or '/') return true;
 
-            const string typePrefix = " __type=\"";
-            if (xml[pos..].StartsWith(typePrefix))
-            {
-                var typeStart = pos + typePrefix.Length;
-                var typeLength = xml[typeStart..].IndexOf('"');
-                if (typeLength is > 0 and <= 32 && xml[(typeStart + typeLength + 1)..].StartsWith(">") &&
-                    NodeTypeFactory.Find(xml.Slice(typeStart, typeLength)) is { } type)
-                {
-                    context.Type = type;
-                    pos = typeStart + typeLength + 1;
-                    return true;
-                }
-            }
+            return TryReadSingleType(ref context, xml, ref pos) ||
+                   ReadAttributeList(ref context, xml, chars, names, ref pos);
+        }
 
-            return ReadAttributeList(ref context, xml, chars, names, ref pos);
+        // 模板通常用连续空格对齐 __type，也常在结束符之前保留空格。
+        private static bool TryReadSingleType(ref WriteContext context, ReadOnlySpan<char> xml, ref int pos)
+        {
+            var cursor = pos;
+            const string prefix = "__type=";
+            if (!SkipWhitespace(xml, ref cursor) || !xml[cursor..].StartsWith(prefix)) return false;
+            cursor += prefix.Length;
+            if (cursor == xml.Length || xml[cursor] is not ('"' or '\'')) return false;
+            var quote = xml[cursor++];
+            var size = xml[cursor..].IndexOf(quote);
+            if (size is < 1 or > 32) return false;
+            var name = xml.Slice(cursor, size);
+            cursor += size + 1;
+            SkipWhitespace(xml, ref cursor);
+            if (cursor == xml.Length || xml[cursor] != '>' || NodeTypeFactory.Find(name) is not { } type)
+                return false;
+
+            context.Type = type;
+            pos = cursor;
+            return true;
         }
 
         private static bool SkipWhitespace(ReadOnlySpan<char> xml, ref int pos)
