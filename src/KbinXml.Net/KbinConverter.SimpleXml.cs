@@ -126,6 +126,8 @@ public static partial class KbinConverter
         private static bool ReadAttributes(ref WriteContext context, ReadOnlySpan<char> xml, char[] chars,
             NameTable names, ref int pos)
         {
+            if (xml[pos] is '>' or '/') return true;
+
             const string typePrefix = " __type=\"";
             if (xml[pos..].StartsWith(typePrefix))
             {
@@ -140,19 +142,37 @@ public static partial class KbinConverter
                 }
             }
 
-            // KBin 输出的保留属性在前，普通属性按 ordinal 升序；严格递增也保证没有重复属性。
+            return ReadAttributeList(ref context, xml, chars, names, ref pos);
+        }
+
+        private static bool SkipWhitespace(ReadOnlySpan<char> xml, ref int pos)
+        {
+            var start = pos;
+            while (pos < xml.Length && xml[pos] is ' ' or '\t' or '\r' or '\n') pos++;
+            return start != pos;
+        }
+
+        private static bool ReadAttributeList(ref WriteContext context, ReadOnlySpan<char> xml, char[] chars,
+            NameTable names, ref int pos)
+        {
+            // 普通属性在输出时统一排序。按原始名称检查重复，避免前缀修复影响 XML 合法性判断。
+            Span<Range> seen = stackalloc Range[16];
+            var count = 0;
             var hasType = false;
             var hasLength = false;
-            ReadOnlySpan<char> previous = default;
-            while (pos < xml.Length && xml[pos] == ' ')
+            while (SkipWhitespace(xml, ref pos))
             {
-                pos++;
-                if (xml[pos..].StartsWith("/>")) break;
+                if (pos == xml.Length) return false;
+                if (xml[pos] is '>' or '/') break;
                 var start = pos;
-                if (!ReadName(xml, ref pos) || !xml[pos..].StartsWith("=\"")) return false;
+                if (!ReadName(xml, ref pos)) return false;
                 var name = xml[start..pos];
-                pos += 2;
-                var size = xml[pos..].IndexOf('"');
+                SkipWhitespace(xml, ref pos);
+                if (pos == xml.Length || xml[pos++] != '=') return false;
+                SkipWhitespace(xml, ref pos);
+                if (pos == xml.Length || xml[pos] is not ('"' or '\'')) return false;
+                var quote = xml[pos++];
+                var size = xml[pos..].IndexOf(quote);
                 if (size < 0) return false;
                 var value = xml.Slice(pos, size);
                 pos += size + 1;
@@ -160,20 +180,22 @@ public static partial class KbinConverter
 
                 if (name is Constants.TypeAttribute)
                 {
-                    if (hasType || hasLength || !previous.IsEmpty || size > 32) return false;
+                    if (hasType || size > 32) return false;
                     hasType = true;
                     context.SetType(value);
                 }
                 else if (name is Constants.CountAttribute or Constants.SizeAttribute)
                 {
-                    if (hasLength || !previous.IsEmpty || size > 32) return false;
+                    if (hasLength || size > 32) return false;
                     hasLength = true;
                     if (name is Constants.CountAttribute) context.ArrayCount = chars.AsMemory(pos - size - 1, size);
                 }
                 else
                 {
-                    if (name is "xmlns" || name.SequenceCompareTo(previous) <= 0) return false;
-                    previous = name;
+                    if (name is "xmlns" || count == seen.Length) return false;
+                    foreach (var range in seen[..count])
+                        if (name.SequenceEqual(xml[range])) return false;
+                    seen[count++] = start..(start + name.Length);
                     context.AddAttribute(names.Add(chars, start, name.Length), value.ToString());
                 }
             }
