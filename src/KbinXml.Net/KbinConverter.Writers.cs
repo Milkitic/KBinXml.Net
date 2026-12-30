@@ -231,6 +231,17 @@ public static partial class KbinConverter
 
     private static void WriteXml(ref WriteContext context, object source, Encoding encoding)
     {
+#if NET8_0_OR_GREATER
+        if (SimpleXml.IsCandidate(source))
+        {
+            if (SimpleXml.TryWrite(ref context, source)) return;
+
+            // 回退前先清除试写的区段、对齐游标及待写属性。
+            var previous = context;
+            context = new WriteContext(encoding, previous.WriteOptions);
+            previous.Dispose();
+        }
+#endif
         var settings = new XmlReaderSettings { IgnoreWhitespace = true };
         using var text = source is string xml ? new StringReader(xml) : null;
         using var bytes = source is byte[] data ? new MemoryStream(data) : null;
