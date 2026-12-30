@@ -206,7 +206,8 @@ public static partial class KbinConverter
                     foreach (var range in seen[..count])
                         if (name.SequenceEqual(xml[range])) return false;
                     seen[count++] = start..(start + name.Length);
-                    context.AddAttribute(names.Add(chars, start, name.Length), value.ToString());
+                    var key = GetActualName(names.Add(chars, start, name.Length), context.WriteOptions.RepairedPrefix);
+                    context.PendingAttributes.Add(new PendingAttribute(key, chars.AsMemory(pos - size - 1, size)));
                 }
             }
 

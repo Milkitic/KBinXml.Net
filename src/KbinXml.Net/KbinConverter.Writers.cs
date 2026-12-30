@@ -298,7 +298,7 @@ public static partial class KbinConverter
             if (reader.Prefix.Length > 0)
             {
                 context.PendingAttributes.Add(
-                    new KeyValuePair<string, string>(GetActualName(reader.Name, repairedPrefix), reader.Value));
+                    new PendingAttribute(GetActualName(reader.Name, repairedPrefix), reader.Value.AsMemory()));
                 continue;
             }
 
@@ -318,7 +318,7 @@ public static partial class KbinConverter
             else
             {
                 context.PendingAttributes.Add(
-                    new KeyValuePair<string, string>(GetActualName(reader.Name, repairedPrefix), reader.Value));
+                    new PendingAttribute(GetActualName(reader.Name, repairedPrefix), reader.Value.AsMemory()));
             }
         }
 
@@ -360,6 +360,12 @@ public static partial class KbinConverter
         return null;
     }
 
+    private readonly struct PendingAttribute(string name, ReadOnlyMemory<char> value)
+    {
+        public readonly string Name = name;
+        public readonly ReadOnlyMemory<char> Value = value;
+    }
+
     private struct WriteContext : IDisposable
     {
         // 只有流式 XmlReader 路径需要分块读取，按首次使用租用缓冲区。
@@ -370,9 +376,9 @@ public static partial class KbinConverter
         public readonly WriteOptions WriteOptions;
 
 #if NETSTANDARD2_0
-        public readonly List<KeyValuePair<string, string>> PendingAttributes = new(8); // 预分配一个合理容量
+        public readonly List<PendingAttribute> PendingAttributes = new(8); // 预分配一个合理容量
 #else
-        public RefValueList<KeyValuePair<string, string>> PendingAttributes;
+        public RefValueList<PendingAttribute> PendingAttributes;
 #endif
         public NodeWriter NodeWriter;
         public DataWriter DataWriter;
@@ -499,8 +505,8 @@ public static partial class KbinConverter
                 case Constants.SizeAttribute:
                     break;
                 default:
-                    PendingAttributes.Add(new KeyValuePair<string, string>(
-                        GetActualName(name, WriteOptions.RepairedPrefix), value));
+                    PendingAttributes.Add(new PendingAttribute(
+                        GetActualName(name, WriteOptions.RepairedPrefix), value.AsMemory()));
                     break;
             }
         }
@@ -535,12 +541,12 @@ public static partial class KbinConverter
             var attributes = PendingAttributes.AsSpan();
             if (attributes.Length > 1)
 #endif
-                attributes.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
+                attributes.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
 
             foreach (var attribute in attributes)
             {
-                NodeWriter.WriteNode((byte)ControlType.Attribute, attribute.Key);
-                DataWriter.WriteString(attribute.Value.AsSpan());
+                NodeWriter.WriteNode((byte)ControlType.Attribute, attribute.Name);
+                DataWriter.WriteString(attribute.Value.Span);
             }
 
             PendingAttributes.Clear();
