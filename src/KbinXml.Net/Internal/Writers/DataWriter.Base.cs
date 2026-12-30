@@ -54,9 +54,8 @@ internal partial struct DataWriter
     public void WriteS32(int value)
     {
         const int size = sizeof(int);
-        var buffer = _writeContextManager.BeginWrite32(size);
+        var buffer = _writeContextManager.Reserve32(size);
         BitConverterHelper.WriteBeBytes(buffer, value);
-        _writeContextManager.EndWrite32();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -73,9 +72,8 @@ internal partial struct DataWriter
     public void WriteS64(long value)
     {
         const int size = sizeof(long);
-        var buffer = _writeContextManager.BeginWrite32(size);
+        var buffer = _writeContextManager.Reserve32(size);
         BitConverterHelper.WriteBeBytes(buffer, value);
-        _writeContextManager.EndWrite32();
     }
 
     /// <summary>
@@ -86,8 +84,7 @@ internal partial struct DataWriter
     public void WriteU64(ulong value)
     {
         const int size = sizeof(ulong);
-        var buffer = _writeContextManager.BeginWrite32(size);
+        var buffer = _writeContextManager.Reserve32(size);
         BitConverterHelper.WriteBeBytes(buffer, value);
-        _writeContextManager.EndWrite32();
     }
 }

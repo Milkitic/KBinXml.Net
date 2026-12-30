@@ -2,7 +2,7 @@
 
 namespace KbinXml.Net.Internal;
 
-internal ref struct DataPositionTracker
+internal struct DataPositionTracker
 {
     public int Pos32;
     public int Pos16;

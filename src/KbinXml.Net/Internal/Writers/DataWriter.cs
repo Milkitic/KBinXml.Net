@@ -7,9 +7,9 @@ using Microsoft.IO;
 
 namespace KbinXml.Net.Internal.Writers;
 
-internal ref partial struct DataWriter : IKBinWriter, IDisposable
+internal partial struct DataWriter : IKBinWriter, IDisposable
 {
-    internal readonly RecyclableMemoryStream Stream;
+    internal RecyclableMemoryStream Stream => _writeContextManager.Commit();
     private readonly Encoding _encoding;
     private readonly bool _disposeStream;
 
@@ -26,16 +26,15 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
     public DataWriter(bool zeroFillGap, Encoding encoding, int capacity = 0)
     {
         _encoding = encoding;
-        Stream = KbinConverter.RecyclableMemoryStreamManager.GetStream("wd", capacity);
+        var stream = KbinConverter.RecyclableMemoryStreamManager.GetStream("wd", capacity);
         _disposeStream = true;
-        _writeContextManager = new WriteContextManager(zeroFillGap, Stream);
+        _writeContextManager = new WriteContextManager(zeroFillGap, stream);
     }
 
     public DataWriter(bool zeroFillGap, Encoding encoding, RecyclableMemoryStream stream)
     {
         _encoding = encoding;
-        Stream = stream;
-        _writeContextManager = new WriteContextManager(zeroFillGap, Stream);
+        _writeContextManager = new WriteContextManager(zeroFillGap, stream);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -47,7 +46,7 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
             // 1/2 字节类型需走 8/16-bit 对齐回填，先在栈上序列化；其余直接写入 32-bit 缓冲区
             var bytes = type.Size < 4
                 ? stackalloc byte[type.Size]
-                : _writeContextManager.BeginWrite32(type.Size);
+                : _writeContextManager.Reserve32(type.Size);
             try
             {
                 type.Deserialize(bytes, value);
@@ -60,8 +59,6 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
 
             if (type.Size < 4)
                 WriteBytes(bytes);
-            else
-                _writeContextManager.EndWrite32();
             return;
         }
 
@@ -91,11 +88,10 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
         }
         else
         {
-            destination = _writeContextManager.BeginWrite32(type.ElementSize);
+            destination = _writeContextManager.Reserve32(type.ElementSize);
         }
 
         type.ParseValues(destination, value, arrayCount, strict);
-        _writeContextManager.EndWrite32();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -148,7 +144,6 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
         }
 #endif
         buffer[bytesWritten] = 0;
-        _writeContextManager.EndWrite32();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -163,13 +158,12 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
 #else
         HexConverter.TryDecodeFromUtf16(value, buffer);
 #endif
-        _writeContextManager.EndWrite32();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private Span<byte> BeginLengthPrefixed(int length)
     {
-        var buffer = _writeContextManager.BeginWrite32(sizeof(int) + length);
+        var buffer = _writeContextManager.Reserve32(sizeof(int) + length);
         BitConverterHelper.WriteBeBytes(buffer, length);
         return buffer.Slice(sizeof(int));
     }
@@ -200,8 +194,9 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
 
     public void Dispose()
     {
+        var stream = _writeContextManager.Commit();
         if (_disposeStream)
-            Stream.Dispose();
+            stream.Dispose();
     }
 
     internal byte[] DebugGetArray()
