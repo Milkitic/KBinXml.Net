@@ -210,7 +210,10 @@ public static partial class KbinConverter
         var context = new WriteContext(encoding, writeOptions);
         try
         {
-            WriteXml(ref context, source, encoding);
+            if (source is XmlDocument document)
+                WriteTree(ref context, document);
+            else
+                WriteXml(ref context, source, encoding);
 
             context.FlushPendingData();
             context.NodeWriter.WriteU8((byte)ControlType.FileEnd | Constants.ArrayFlag);
@@ -232,7 +235,6 @@ public static partial class KbinConverter
         using XmlReader reader = source switch
         {
             XContainer tree => tree.CreateReader(),
-            XmlDocument document => new XmlNodeReader(document),
             string => XmlReader.Create(text!, settings),
             _ => XmlReader.Create(bytes ?? (Stream)source, settings)
         };
