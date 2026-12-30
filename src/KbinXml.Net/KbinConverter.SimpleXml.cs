@@ -41,33 +41,54 @@ public static partial class KbinConverter
         }
 
         // 只在当前文档中复用名称，命中时压缩名称缓存也能直接使用引用比较。
-        private readonly struct NameCache() : IDisposable
+        private struct NameEntry
         {
-            private const int Capacity = 512;
-            private readonly string?[] _slots = ArrayPool<string?>.Shared.Rent(Capacity);
+            public string Name;
+            public NodeType? Type;
+            public Range TypeSuffix;
+        }
 
-            public string Get(ReadOnlySpan<char> name)
+        private readonly struct NameCache : IDisposable
+        {
+            private readonly NameEntry[] _slots;
+            private readonly int _mask;
+
+            public NameCache(int length)
+            {
+                var capacity = length < 512 ? 32 : 512;
+                _slots = ArrayPool<NameEntry>.Shared.Rent(capacity);
+                Array.Clear(_slots, 0, capacity);
+                _mask = capacity - 1;
+            }
+
+            public ref NameEntry Get(ReadOnlySpan<char> name)
             {
                 // 探测次数设上限，避免大量不同名称将查找退化为线性扫描。
                 var hash = string.GetHashCode(name, StringComparison.Ordinal);
                 for (var i = 0; i < 8; i++)
                 {
-                    ref var slot = ref _slots[unchecked(hash + i) & (Capacity - 1)];
-                    if (slot == null) return slot = name.ToString();
-                    if (name.SequenceEqual(slot)) return slot;
+                    ref var slot = ref _slots[unchecked(hash + i) & _mask];
+                    if (slot.Name == null)
+                    {
+                        slot.Name = name.ToString();
+                        return ref slot;
+                    }
+                    if (name.SequenceEqual(slot.Name)) return ref slot;
                 }
 
-                return _slots[hash & (Capacity - 1)] = name.ToString();
+                ref var replacement = ref _slots[hash & _mask];
+                replacement = new NameEntry { Name = name.ToString() };
+                return ref replacement;
             }
 
-            public void Dispose() => ArrayPool<string?>.Shared.Return(_slots, clearArray: true);
+            public void Dispose() => ArrayPool<NameEntry>.Shared.Return(_slots, clearArray: true);
         }
 
         private static bool TryWriteDocument(ref WriteContext context, ReadOnlyMemory<char> chars)
         {
             var xml = chars.Span;
             var length = xml.Length;
-            using var names = new NameCache();
+            using var names = new NameCache(length);
             Span<Range> open = stackalloc Range[64];
             var depth = 0;
             var pos = xml.StartsWith(Declaration) ? Declaration.Length : 0;
@@ -104,9 +125,12 @@ public static partial class KbinConverter
                 var nameStart = pos;
                 if (!ReadName(xml, ref pos)) return false;
                 open[depth++] = nameStart..pos;
-                var element = names.Get(xml[nameStart..pos]);
+                ref var entry = ref names.Get(xml[nameStart..pos]);
+                var element = entry.Name;
                 context.FlushPendingData();
-                if (!ReadAttributes(ref context, xml, chars, names, ref pos)) return false;
+                if (xml[pos] is not ('>' or '/') &&
+                    !TryReadSingleType(ref context, xml, ref entry, ref pos) &&
+                    !ReadAttributeList(ref context, xml, chars, names, ref pos)) return false;
                 context.StartElement(element);
                 if (xml[pos..].StartsWith("/>"))
                 {
@@ -150,18 +174,18 @@ public static partial class KbinConverter
             return true;
         }
 
-        private static bool ReadAttributes(ref WriteContext context, ReadOnlySpan<char> xml, ReadOnlyMemory<char> chars,
-            NameCache names, ref int pos)
+        private static bool TryReadSingleType(ref WriteContext context, ReadOnlySpan<char> xml,
+            ref NameEntry entry, ref int pos)
         {
-            if (xml[pos] is '>' or '/') return true;
+            // 同名元素可有不同类型，只有属性原文和结束符都与上次相同才复用。
+            if (entry.Type != null && xml[pos..].StartsWith(xml[entry.TypeSuffix]))
+            {
+                context.Type = entry.Type;
+                pos += xml[entry.TypeSuffix].Length - 1;
+                return true;
+            }
 
-            return TryReadSingleType(ref context, xml, ref pos) ||
-                   ReadAttributeList(ref context, xml, chars, names, ref pos);
-        }
-
-        // 模板通常用连续空格对齐 __type，也常在结束符之前保留空格。
-        private static bool TryReadSingleType(ref WriteContext context, ReadOnlySpan<char> xml, ref int pos)
-        {
+            // 模板通常用连续空格对齐 __type，也常在结束符之前保留空格。
             var cursor = pos;
             const string prefix = "__type=";
             if (!SkipWhitespace(xml, ref cursor) || !xml[cursor..].StartsWith(prefix)) return false;
@@ -176,6 +200,8 @@ public static partial class KbinConverter
             if (cursor == xml.Length || xml[cursor] != '>' || NodeTypeFactory.Find(name) is not { } type)
                 return false;
 
+            entry.Type = type;
+            entry.TypeSuffix = pos..(cursor + 1);
             context.Type = type;
             pos = cursor;
             return true;
@@ -232,7 +258,7 @@ public static partial class KbinConverter
                     foreach (var range in seen[..count])
                         if (name.SequenceEqual(xml[range])) return false;
                     seen[count++] = start..(start + name.Length);
-                    var key = GetActualName(names.Get(name), context.WriteOptions.RepairedPrefix);
+                    var key = GetActualName(names.Get(name).Name, context.WriteOptions.RepairedPrefix);
                     context.PendingAttributes.Add(new PendingAttribute(key, chars.Slice(pos - size - 1, size)));
                 }
             }
