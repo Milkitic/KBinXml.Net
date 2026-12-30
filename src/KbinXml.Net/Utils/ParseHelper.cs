@@ -12,6 +12,21 @@ public static class ParseHelper
 {
     private static readonly string? DoubleMaxString = ((object)double.MaxValue).ToString();
 
+    // 最多九位十进制数不会溢出 Int32。符号、空白、十六进制和边界值交给框架解析。
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TrySmallDecimal(ReadOnlySpan<char> input, int limit, out uint result)
+    {
+        result = 0;
+        if ((uint)(input.Length - 1) >= 9) return false;
+        foreach (var ch in input)
+        {
+            var digit = (uint)(ch - '0');
+            if (digit > 9) return false;
+            result = result * 10 + digit;
+        }
+        return result <= (uint)limit;
+    }
+
     /// <summary>
     /// Parses a boolean from the provided character span.
     /// </summary>
@@ -36,6 +51,8 @@ public static class ParseHelper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte ParseByte(ReadOnlySpan<char> input, NumberStyles numberStyles)
     {
+        if (numberStyles == NumberStyles.Integer && TrySmallDecimal(input, byte.MaxValue, out var value))
+            return (byte)value;
 #if NET8_0_OR_GREATER
         return byte.Parse(input, numberStyles);
 #else
@@ -51,6 +68,8 @@ public static class ParseHelper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static sbyte ParseSByte(ReadOnlySpan<char> input)
     {
+        if (TrySmallDecimal(input, sbyte.MaxValue, out var value))
+            return (sbyte)value;
 #if NET8_0_OR_GREATER
         return sbyte.Parse(input);
 #else
@@ -66,6 +85,8 @@ public static class ParseHelper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static short ParseInt16(ReadOnlySpan<char> input)
     {
+        if (TrySmallDecimal(input, short.MaxValue, out var value))
+            return (short)value;
 #if NET8_0_OR_GREATER
         return short.Parse(input);
 #else
@@ -82,6 +103,8 @@ public static class ParseHelper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort ParseUInt16(ReadOnlySpan<char> input, NumberStyles numberStyles)
     {
+        if (numberStyles == NumberStyles.Integer && TrySmallDecimal(input, ushort.MaxValue, out var value))
+            return (ushort)value;
 #if NET8_0_OR_GREATER
         return ushort.Parse(input, numberStyles);
 #else
@@ -97,6 +120,8 @@ public static class ParseHelper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int ParseInt32(ReadOnlySpan<char> input)
     {
+        if (TrySmallDecimal(input, int.MaxValue, out var value))
+            return (int)value;
 #if NET8_0_OR_GREATER
         return int.Parse(input);
 #else
@@ -113,6 +138,8 @@ public static class ParseHelper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint ParseUInt32(ReadOnlySpan<char> input, NumberStyles numberStyles)
     {
+        if (numberStyles == NumberStyles.Integer && TrySmallDecimal(input, int.MaxValue, out var value))
+            return (uint)value;
 #if NET8_0_OR_GREATER
         return uint.Parse(input, numberStyles);
 #else
