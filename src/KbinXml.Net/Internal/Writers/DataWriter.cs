@@ -26,7 +26,7 @@ internal partial struct DataWriter : IKBinWriter, IDisposable
     public DataWriter(bool zeroFillGap, Encoding encoding, int capacity = 0)
     {
         _encoding = encoding;
-        var stream = KbinConverter.RecyclableMemoryStreamManager.GetStream("wd", capacity);
+        var stream = capacity > 0 ? KbinConverter.RecyclableMemoryStreamManager.GetStream("wd", capacity) : null;
         _disposeStream = true;
         _writeContextManager = new WriteContextManager(zeroFillGap, stream);
     }
@@ -188,16 +188,14 @@ internal partial struct DataWriter : IKBinWriter, IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void FinalizeData()
+    public WrittenSection FinalizeData()
     {
-        _writeContextManager.FinalizeData();
+        return _writeContextManager.FinalizeData();
     }
 
     public void Dispose()
     {
-        var stream = _writeContextManager.Commit();
-        if (_disposeStream)
-            stream.Dispose();
+        _writeContextManager.Dispose(_disposeStream);
     }
 
     internal byte[] DebugGetArray()

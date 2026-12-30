@@ -220,7 +220,6 @@ public static partial class KbinConverter
             context.FlushPendingData();
             context.NodeWriter.WriteU8((byte)ControlType.FileEnd | Constants.ArrayFlag);
             context.NodeWriter.Pad();
-            context.DataWriter.FinalizeData();
             return FinalizeOutput(outputStream, ref context, encodingBytes, out written);
         }
         finally
@@ -328,10 +327,10 @@ public static partial class KbinConverter
     private static byte[]? FinalizeOutput(Stream? outputStream, ref WriteContext context, byte encoding,
         out int written)
     {
-        var nodes = context.NodeWriter.Stream;
-        var data = context.DataWriter.Stream;
-        var nodeLength = checked((int)nodes.Length);
-        var dataLength = checked((int)data.Length);
+        var nodes = context.NodeWriter.Finish();
+        var data = context.DataWriter.FinalizeData();
+        var nodeLength = nodes.Length;
+        var dataLength = data.Length;
         written = checked(12 + nodeLength + dataLength);
 
         Span<byte> header = stackalloc byte[8];
@@ -346,9 +345,9 @@ public static partial class KbinConverter
             // 两个区段的长度已知，直接拷入最终数组，避免中间流和 ToArray 的二次拷贝。
             var result = new byte[written];
             header.CopyTo(result);
-            nodes.WriteTo(result, 0, nodeLength, 8);
+            nodes.CopyTo(result, 8);
             BitConverterHelper.WriteBeBytes(result.AsSpan(8 + nodeLength), dataLength);
-            data.WriteTo(result, 0, dataLength, 12 + nodeLength);
+            data.CopyTo(result, 12 + nodeLength);
             return result;
         }
 

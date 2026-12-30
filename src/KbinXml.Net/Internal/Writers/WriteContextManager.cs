@@ -12,11 +12,13 @@ internal struct WriteContextManager
     private DataPositionTracker _positions;
     private int _lastEnd;
 
-    public WriteContextManager(bool zeroFillGap, RecyclableMemoryStream stream)
+    public WriteContextManager(bool zeroFillGap, RecyclableMemoryStream? stream)
     {
         _zeroFillGap = zeroFillGap;
-        _buffer = new SectionBuffer(stream);
+        if (stream != null) _buffer = new SectionBuffer(stream);
     }
+
+    public void Dispose(bool ownsStream) => _buffer.Dispose(ownsStream);
 
     public RecyclableMemoryStream Commit() => _buffer.Commit();
 
@@ -74,7 +76,7 @@ internal struct WriteContextManager
         return buffer.Slice(0, size);
     }
 
-    public void FinalizeData()
+    public WrittenSection FinalizeData()
     {
         // 即使允许跳过内部空隙，末尾仍然需要补零。
         if (!_zeroFillGap && _lastEnd < _buffer.Length)
@@ -84,6 +86,6 @@ internal struct WriteContextManager
             _buffer.Patch(_lastEnd, padding.Slice(0, _buffer.Length - _lastEnd));
         }
 
-        _buffer.Commit();
+        return _buffer.Finish();
     }
 }

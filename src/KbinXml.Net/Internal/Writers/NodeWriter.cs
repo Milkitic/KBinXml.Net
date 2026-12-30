@@ -11,6 +11,7 @@ internal partial struct NodeWriter
 {
     private SectionBuffer _buffer;
     public RecyclableMemoryStream Stream => _buffer.Commit();
+    public WrittenSection Finish() => _buffer.Finish();
     public readonly bool Compressed;
 
     private readonly Encoding _encoding;
@@ -19,7 +20,8 @@ internal partial struct NodeWriter
 
     public NodeWriter(bool compressed, Encoding encoding, int capacity = 0)
     {
-        _buffer = new SectionBuffer(KbinConverter.RecyclableMemoryStreamManager.GetStream("wn", capacity));
+        if (capacity > 0)
+            _buffer = new SectionBuffer(KbinConverter.RecyclableMemoryStreamManager.GetStream("wn", capacity));
         Compressed = compressed;
         _encoding = encoding;
         _disposeStream = true;
@@ -75,8 +77,6 @@ internal partial struct NodeWriter
     public void Dispose()
     {
         _names.Dispose();
-        var stream = _buffer.Commit();
-        if (_disposeStream)
-            stream.Dispose();
+        _buffer.Dispose(_disposeStream);
     }
 }
