@@ -348,9 +348,10 @@ public static partial class KbinConverter
 
     private ref struct WriteContext : IDisposable
     {
-        private readonly char[] _typeBuffer = ArrayPool<char>.Shared.Rent(32);
-        private readonly char[] _countBuffer = ArrayPool<char>.Shared.Rent(32);
-        private char[] _valueBuffer = ArrayPool<char>.Shared.Rent(8192);
+        // 只有流式 XmlReader 路径需要分块读取，按首次使用租用缓冲区。
+        private char[]? _typeBuffer;
+        private char[]? _countBuffer;
+        private char[]? _valueBuffer;
 
         public readonly WriteOptions WriteOptions;
 
@@ -379,6 +380,7 @@ public static partial class KbinConverter
 
         public void ReadTypeValue(XmlReader reader)
         {
+            _typeBuffer ??= ArrayPool<char>.Shared.Rent(32);
             ReadOnlySpan<char> name = reader.CanReadValueChunk
                 ? _typeBuffer.AsSpan(0, reader.ReadValueChunk(_typeBuffer, 0, _typeBuffer.Length))
                 : reader.Value.AsSpan();
@@ -394,6 +396,7 @@ public static partial class KbinConverter
                 return;
             }
 
+            _countBuffer ??= ArrayPool<char>.Shared.Rent(32);
             var length = reader.ReadValueChunk(_countBuffer, 0, _countBuffer.Length);
             ArrayCountSpan = _countBuffer.AsSpan(0, length);
         }
@@ -406,9 +409,9 @@ public static partial class KbinConverter
                 return;
             }
 
-            // 设定16MB为上限（8M chars = 16MB）
-            const int maxBufferSize = 8 * 1024 * 1024;
+            const int maxBufferSize = Constants.MaxValueChars;
 
+            _valueBuffer ??= ArrayPool<char>.Shared.Rent(8192);
             var totalLength = reader.ReadValueChunk(_valueBuffer, 0, _valueBuffer.Length);
 
             // 未填满缓冲区说明单次已读完，走快速路径直接返回
@@ -493,9 +496,9 @@ public static partial class KbinConverter
 
         public void Dispose()
         {
-            ArrayPool<char>.Shared.Return(_typeBuffer);
-            ArrayPool<char>.Shared.Return(_valueBuffer);
-            ArrayPool<char>.Shared.Return(_countBuffer);
+            if (_typeBuffer != null) ArrayPool<char>.Shared.Return(_typeBuffer);
+            if (_valueBuffer != null) ArrayPool<char>.Shared.Return(_valueBuffer);
+            if (_countBuffer != null) ArrayPool<char>.Shared.Return(_countBuffer);
 #if !NETSTANDARD2_0
             PendingAttributes.Dispose();
 #endif

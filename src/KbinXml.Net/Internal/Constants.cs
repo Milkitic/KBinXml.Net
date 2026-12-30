@@ -12,5 +12,6 @@ internal static class Constants
     internal const string CountAttribute = "__count";
     internal const string SizeAttribute = "__size";
 
+    internal const int MaxValueChars = 8 * 1024 * 1024;
     internal const int MaxStackLength = 257;
 }
