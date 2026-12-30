@@ -31,9 +31,10 @@ public static partial class KbinConverter
     /// </remarks>
     public static byte[] Write(XmlDocument xml, KnownEncodings knownEncodings, WriteOptions? writeOptions = null)
     {
-        using var ms = RecyclableMemoryStreamManager.GetStream("byte[] returning methods");
-        Write(xml, ms, knownEncodings, writeOptions);
-        return ms.ToArray();
+        if (xml is null)
+            throw new ArgumentNullException(nameof(xml));
+
+        return WriteCore(xml, null, knownEncodings, writeOptions, out _)!;
     }
 
     /// <summary>
@@ -47,9 +48,10 @@ public static partial class KbinConverter
     /// <inheritdoc cref="Write(XmlDocument, KnownEncodings, WriteOptions?)"/>
     public static byte[] Write(XContainer xml, KnownEncodings knownEncodings, WriteOptions? writeOptions = null)
     {
-        using var ms = RecyclableMemoryStreamManager.GetStream("byte[] returning methods");
-        Write(xml, ms, knownEncodings, writeOptions);
-        return ms.ToArray();
+        if (xml is null)
+            throw new ArgumentNullException(nameof(xml));
+
+        return WriteCore(xml, null, knownEncodings, writeOptions, out _)!;
     }
 
     /// <summary>
@@ -63,9 +65,10 @@ public static partial class KbinConverter
     /// <inheritdoc cref="Write(XmlDocument, KnownEncodings, WriteOptions?)"/>
     public static byte[] Write(string xmlText, KnownEncodings knownEncodings, WriteOptions? writeOptions = null)
     {
-        using var ms = RecyclableMemoryStreamManager.GetStream("byte[] returning methods");
-        Write(xmlText, ms, knownEncodings, writeOptions);
-        return ms.ToArray();
+        if (xmlText is null)
+            throw new ArgumentNullException(nameof(xmlText));
+
+        return WriteCore(xmlText, null, knownEncodings, writeOptions, out _)!;
     }
 
     /// <summary>
@@ -79,9 +82,10 @@ public static partial class KbinConverter
     /// <inheritdoc cref="Write(XmlDocument, KnownEncodings, WriteOptions?)"/>
     public static byte[] Write(byte[] xmlBytes, KnownEncodings knownEncodings, WriteOptions? writeOptions = null)
     {
-        using var ms = RecyclableMemoryStreamManager.GetStream("byte[] returning methods");
-        Write(xmlBytes, ms, knownEncodings, writeOptions);
-        return ms.ToArray();
+        if (xmlBytes is null)
+            throw new ArgumentNullException(nameof(xmlBytes));
+
+        return WriteCore(xmlBytes, null, knownEncodings, writeOptions, out _)!;
     }
 
     #endregion
@@ -104,8 +108,8 @@ public static partial class KbinConverter
         if (outputStream is null)
             throw new ArgumentNullException(nameof(outputStream));
 
-        using XmlReader reader = new XmlNodeReader(xml);
-        return WriteCore(reader, outputStream, knownEncodings, writeOptions);
+        WriteCore(xml, outputStream, knownEncodings, writeOptions, out var written);
+        return written;
     }
 
     /// <summary>
@@ -124,8 +128,8 @@ public static partial class KbinConverter
         if (outputStream is null)
             throw new ArgumentNullException(nameof(outputStream));
 
-        using var reader = xml.CreateReader();
-        return WriteCore(reader, outputStream, knownEncodings, writeOptions);
+        WriteCore(xml, outputStream, knownEncodings, writeOptions, out var written);
+        return written;
     }
 
     /// <summary>
@@ -144,9 +148,8 @@ public static partial class KbinConverter
         if (outputStream is null)
             throw new ArgumentNullException(nameof(outputStream));
 
-        using var textReader = new StringReader(xmlText);
-        using var reader = XmlReader.Create(textReader, new XmlReaderSettings { IgnoreWhitespace = true });
-        return WriteCore(reader, outputStream, knownEncodings, writeOptions);
+        WriteCore(xmlText, outputStream, knownEncodings, writeOptions, out var written);
+        return written;
     }
 
     /// <summary>
@@ -165,9 +168,8 @@ public static partial class KbinConverter
         if (outputStream is null)
             throw new ArgumentNullException(nameof(outputStream));
 
-        using var readerStream = new MemoryStream(xmlBytes);
-        using var reader = XmlReader.Create(readerStream, new XmlReaderSettings { IgnoreWhitespace = true });
-        return WriteCore(reader, outputStream, knownEncodings, writeOptions);
+        WriteCore(xmlBytes, outputStream, knownEncodings, writeOptions, out var written);
+        return written;
     }
 
     /// <summary>
@@ -188,8 +190,8 @@ public static partial class KbinConverter
         if (outputStream is null)
             throw new ArgumentNullException(nameof(outputStream));
 
-        using var reader = XmlReader.Create(inputStream, new XmlReaderSettings { IgnoreWhitespace = true });
-        return WriteCore(reader, outputStream, knownEncodings, writeOptions);
+        WriteCore(inputStream, outputStream, knownEncodings, writeOptions, out var written);
+        return written;
     }
 
     #endregion
@@ -197,36 +199,44 @@ public static partial class KbinConverter
     /// <summary>
     /// Central writing logic that handles context creation and disposal.
     /// </summary>
-    private static int WriteCore(XmlReader reader, Stream outputStream, KnownEncodings knownEncodings,
-        WriteOptions? writeOptions)
+    private static byte[]? WriteCore(object source, Stream? outputStream, KnownEncodings knownEncodings,
+        WriteOptions? writeOptions, out int written)
     {
         var encoding = knownEncodings.ToEncoding();
         writeOptions ??= new WriteOptions();
-        var context = new WriteContext(new NodeWriter(writeOptions.Compress, encoding),
-            new DataWriter(writeOptions.ZeroFillGap, encoding), writeOptions);
+        if (!EncodingDictionary.ReverseEncodingMap.TryGetValue(encoding, out var encodingBytes))
+            throw new ArgumentOutOfRangeException(nameof(encoding), encoding, "Unsupported encoding for KBin");
 
+        var context = new WriteContext(encoding, writeOptions);
         try
         {
-            return WriterImpl(outputStream, encoding, ref context, reader, writeOptions);
+            WriteXml(ref context, source, encoding);
+
+            context.FlushPendingData();
+            context.NodeWriter.WriteU8((byte)ControlType.FileEnd | Constants.ArrayFlag);
+            context.NodeWriter.Pad();
+            context.DataWriter.FinalizeData();
+            return FinalizeOutput(outputStream, ref context, encodingBytes, out written);
         }
         finally
         {
             context.Dispose();
-            context.DataWriter.Dispose();
-            context.NodeWriter.Dispose();
         }
     }
 
-    private static int WriterImpl(Stream outputStream, Encoding encoding, ref WriteContext context, XmlReader reader,
-        WriteOptions writeOptions)
+    private static void WriteXml(ref WriteContext context, object source, Encoding encoding)
     {
-        if (!EncodingDictionary.ReverseEncodingMap.TryGetValue(encoding, out var encodingBytes))
+        var settings = new XmlReaderSettings { IgnoreWhitespace = true };
+        using var text = source is string xml ? new StringReader(xml) : null;
+        using var bytes = source is byte[] data ? new MemoryStream(data) : null;
+        using XmlReader reader = source switch
         {
-            throw new ArgumentOutOfRangeException(nameof(encoding), encoding, "Unsupported encoding for KBin");
-        }
-
-        var repairedPrefix = writeOptions.RepairedPrefix;
-
+            XContainer tree => tree.CreateReader(),
+            XmlDocument document => new XmlNodeReader(document),
+            string => XmlReader.Create(text!, settings),
+            _ => XmlReader.Create(bytes ?? (Stream)source, settings)
+        };
+        var repairedPrefix = context.WriteOptions.RepairedPrefix;
         // 将保留属性名原子化到 NameTable，后续可用 ReferenceEquals 快速匹配
         var nameTable = reader.NameTable;
         context.NameType = nameTable.Add(Constants.TypeAttribute);
@@ -237,14 +247,6 @@ public static partial class KbinConverter
         {
             ProcessSingleRead(ref context, reader, repairedPrefix);
         }
-
-        context.FlushPendingData();
-
-        context.NodeWriter.WriteU8((byte)ControlType.FileEnd | Constants.ArrayFlag);
-        context.NodeWriter.Pad();
-        context.DataWriter.FinalizeData();
-
-        return FinalizeOutput(outputStream, ref context, encodingBytes);
     }
 
     private static void ProcessSingleRead(ref WriteContext context, XmlReader reader, string? repairedPrefix)
@@ -312,30 +314,39 @@ public static partial class KbinConverter
         reader.MoveToElement();
     }
 
-    private static int FinalizeOutput(Stream outputStream, ref WriteContext context, byte encodingBytes)
+    private static byte[]? FinalizeOutput(Stream? outputStream, ref WriteContext context, byte encoding,
+        out int written)
     {
-        var nodeLength = (int)context.NodeWriter.Stream.Length;
-        var dataLength = (int)context.DataWriter.Stream.Length;
+        var nodes = context.NodeWriter.Stream;
+        var data = context.DataWriter.Stream;
+        var nodeLength = checked((int)nodes.Length);
+        var dataLength = checked((int)data.Length);
+        written = checked(12 + nodeLength + dataLength);
 
-        var position = outputStream.Position;
-        using var output = new BigEndianWriter(outputStream);
+        Span<byte> header = stackalloc byte[8];
+        header[0] = 0xA0;
+        header[1] = (byte)(context.NodeWriter.Compressed ? 0x42 : 0x45);
+        header[2] = encoding;
+        header[3] = (byte)~encoding;
+        BitConverterHelper.WriteBeBytes(header.Slice(4), nodeLength);
 
-        //Write header data
-        output.WriteU8(0xA0); // Signature
-        output.WriteU8((byte)(context.NodeWriter.Compressed ? 0x42 : 0x45)); // Compression flag
-        output.WriteU8(encodingBytes);
-        output.WriteU8((byte)~encodingBytes);
+        if (outputStream == null)
+        {
+            // 两个区段的长度已知，直接拷入最终数组，避免中间流和 ToArray 的二次拷贝。
+            var result = new byte[written];
+            header.CopyTo(result);
+            nodes.WriteTo(result, 0, nodeLength, 8);
+            BitConverterHelper.WriteBeBytes(result.AsSpan(8 + nodeLength), dataLength);
+            data.WriteTo(result, 0, dataLength, 12 + nodeLength);
+            return result;
+        }
 
-        //Write node buffer length and contents.
-        output.WriteS32(nodeLength);
-        context.NodeWriter.Stream.WriteTo(outputStream);
-
-        //Write data buffer length and contents.
-        output.WriteS32(dataLength);
-        context.DataWriter.Stream.WriteTo(outputStream);
-
-        // Calculate total bytes written: Header (4) + NodeLen (4) + NodeData + DataLen (4) + Data
-        return (int)(outputStream.Position - position);
+        outputStream.WriteSpan(header);
+        nodes.WriteTo(outputStream);
+        BitConverterHelper.WriteBeBytes(header, dataLength);
+        outputStream.WriteSpan(header.Slice(0, 4));
+        data.WriteTo(outputStream);
+        return null;
     }
 
     private struct WriteContext : IDisposable
@@ -363,10 +374,10 @@ public static partial class KbinConverter
         public string? NameCount;
         public string? NameSize;
 
-        public WriteContext(NodeWriter nodeWriter, DataWriter dataWriter, WriteOptions writeOptions)
+        public WriteContext(Encoding encoding, WriteOptions writeOptions)
         {
-            NodeWriter = nodeWriter;
-            DataWriter = dataWriter;
+            NodeWriter = new NodeWriter(writeOptions.Compress, encoding);
+            DataWriter = new DataWriter(writeOptions.ZeroFillGap, encoding);
             WriteOptions = writeOptions;
         }
 
@@ -526,6 +537,8 @@ public static partial class KbinConverter
 
         public void Dispose()
         {
+            NodeWriter.Dispose();
+            DataWriter.Dispose();
             if (_typeBuffer != null) ArrayPool<char>.Shared.Return(_typeBuffer);
             if (_valueBuffer != null) ArrayPool<char>.Shared.Return(_valueBuffer);
             if (_countBuffer != null) ArrayPool<char>.Shared.Return(_countBuffer);
