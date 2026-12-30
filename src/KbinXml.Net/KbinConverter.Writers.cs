@@ -426,6 +426,21 @@ public static partial class KbinConverter
             ArrayCount = _countBuffer.AsMemory(0, length);
         }
 
+#if NET8_0_OR_GREATER
+        // 暂存值只在下一个文本事件前有效，实体解码不需要为每个节点构造字符串。
+        public Memory<char> GetValueBuffer(int length)
+        {
+            if (_valueBuffer == null || _valueBuffer.Length < length)
+            {
+                var next = ArrayPool<char>.Shared.Rent(length);
+                if (_valueBuffer != null) ArrayPool<char>.Shared.Return(_valueBuffer);
+                _valueBuffer = next;
+            }
+
+            return _valueBuffer.AsMemory(0, length);
+        }
+#endif
+
         public void ReadPendingValue(XmlReader reader)
         {
             if (!reader.CanReadValueChunk)

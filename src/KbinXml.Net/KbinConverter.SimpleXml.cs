@@ -74,29 +74,9 @@ public static partial class KbinConverter
 
             do
             {
-                var start = pos;
-                var end = xml[pos..].IndexOf('<');
-                if (end < 0) return false;
-                pos += end + 1;
-                var value = xml.Slice(start, end);
-                if (value.ContainsAnyExcept(Whitespace))
-                {
-                    if (depth == 0 || value.Length >= Constants.MaxValueChars || !IsPlainText(value) ||
-                        value.Contains("]]>", StringComparison.Ordinal))
-                        return false;
-
-                    if (value.Contains('&'))
-                    {
-                        var decoded = Unescape(value);
-                        if (decoded == null) return false;
-                        context.PendingValue = decoded.AsMemory();
-                    }
-                    else
-                    {
-                        context.PendingValue = chars.Slice(start, end);
-                    }
-                }
-
+                if (pos == length) return false;
+                if (xml[pos] != '<' && !ReadText(ref context, chars, ref pos, depth)) return false;
+                pos++;
                 if (pos == length) return false;
                 if (xml[pos] == '/')
                 {
@@ -138,6 +118,27 @@ public static partial class KbinConverter
             } while (depth != 0);
 
             return !xml[pos..].ContainsAnyExcept(Whitespace);
+        }
+
+        private static bool ReadText(ref WriteContext context, ReadOnlyMemory<char> chars, ref int pos, int depth)
+        {
+            var xml = chars.Span;
+            var start = pos;
+            if (SkipWhitespace(xml, ref pos) && pos < xml.Length && xml[pos] == '<') return true;
+            var end = xml[pos..].IndexOf('<');
+            if (end < 0 || depth == 0) return false;
+            pos += end;
+            var value = xml[start..pos];
+            if (value.Length >= Constants.MaxValueChars || !IsPlainText(value)) return false;
+            if (value.ContainsAny('&', ']'))
+            {
+                if (value.Contains("]]>", StringComparison.Ordinal)) return false;
+                if (value.Contains('&'))
+                    return TryUnescape(ref context, value);
+            }
+
+            if (context.Type != null) context.PendingValue = chars[start..pos];
+            return true;
         }
 
         private static bool ReadName(ReadOnlySpan<char> xml, ref int pos)
@@ -231,17 +232,41 @@ public static partial class KbinConverter
         }
 
         private static bool IsPlainText(ReadOnlySpan<char> value) =>
+            !value.ContainsAnyExceptInRange(' ', '\ud7ff') ||
             !value.ContainsAnyInRange('\0', '\x1f') &&
             !value.ContainsAnyInRange('\ud800', '\udfff') &&
             !value.ContainsAny('\ufffe', '\uffff');
 
-        private static string? Unescape(ReadOnlySpan<char> value)
+        // 不带 __type 的文本不会写入数据区，但同样需要校验所有实体引用。
+        private static bool TryUnescape(ref WriteContext context, ReadOnlySpan<char> value)
         {
-            var decoded = value.ToString().Replace("&lt;", "<").Replace("&gt;", ">")
-                .Replace("&quot;", "\"").Replace("&apos;", "'");
-            // &amp; 最后替换，避免把 &amp;lt; 解码两次。数字引用等交由 XmlReader。
-            if (decoded.Replace("&amp;", "").Contains('&')) return null;
-            return decoded.Replace("&amp;", "&");
+            var buffer = context.Type == null ? default : context.GetValueBuffer(value.Length);
+            var written = 0;
+            int i;
+            while ((i = value.IndexOf('&')) >= 0)
+            {
+                if (!buffer.IsEmpty) value[..i].CopyTo(buffer.Span[written..]);
+                written += i;
+                value = value[(i + 1)..];
+                var end = value.IndexOf(';');
+                if (end < 0) return false;
+                var decoded = value[..end] switch
+                {
+                    "lt" => '<', "gt" => '>', "quot" => '"', "apos" => '\'', "amp" => '&', _ => '\0'
+                };
+                if (decoded == '\0') return false;
+                if (!buffer.IsEmpty) buffer.Span[written] = decoded;
+                written++;
+                value = value[(end + 1)..];
+            }
+
+            if (!buffer.IsEmpty)
+            {
+                value.CopyTo(buffer.Span[written..]);
+                context.PendingValue = buffer[..(written + value.Length)];
+            }
+
+            return true;
         }
     }
 }
