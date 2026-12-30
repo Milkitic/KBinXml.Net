@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using KbinXml.Net.Internal.TypeConverters;
 
@@ -8,11 +7,12 @@ namespace KbinXml.Net.Internal;
 internal static class NodeTypeFactory
 {
     private static readonly NodeType?[] ById = new NodeType?[64];
-    private static readonly List<NodeType>?[] ByName = new List<NodeType>?[256];
+    private const int Capacity = 256;
+    private static readonly NodeType?[] ByName = new NodeType?[Capacity];
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Bucket(ReadOnlySpan<char> name)
-        => (name[0] * 31 + name[1] * 13 + name[name.Length - 1]) & 255;
+        => (name[0] * 31 + name[1] * 13 + name[name.Length - 1]) & (Capacity - 1);
 
     public static readonly NodeType Binary;
     public static readonly NodeType String;
@@ -85,7 +85,10 @@ internal static class NodeTypeFactory
     private static NodeType Register(NodeType type)
     {
         ById[type.Id] = type;
-        (ByName[Bucket(type.Name.AsSpan())] ??= new List<NodeType>()).Add(type);
+        // 类型数量受 6 位 ID 限制，开放寻址表最多只有四分之一的槽被占用。
+        var slot = Bucket(type.Name.AsSpan());
+        while (ByName[slot] != null) slot = (slot + 1) & (Capacity - 1);
+        ByName[slot] = type;
         return type;
     }
 
@@ -94,13 +97,12 @@ internal static class NodeTypeFactory
 
     public static NodeType? Find(ReadOnlySpan<char> name)
     {
-        if (name.Length < 2 || ByName[Bucket(name)] is not { } candidates)
-            return null;
-
-        foreach (var type in candidates)
+        if (name.Length < 2) return null;
+        var slot = Bucket(name);
+        while (ByName[slot] is { } type)
         {
-            if (name.SequenceEqual(type.Name.AsSpan()))
-                return type;
+            if (name.SequenceEqual(type.Name.AsSpan())) return type;
+            slot = (slot + 1) & (Capacity - 1);
         }
 
         return null;
