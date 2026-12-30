@@ -252,7 +252,7 @@ public static partial class KbinConverter
             switch (controlType)
             {
                 case ControlType.NodeStart:
-                    ProcessNodeStart(null);
+                    WriterProvider.WriteStartElement(ReadNodeName(null));
                     break;
                 case ControlType.Attribute:
                     ProcessAttribute();
@@ -272,7 +272,19 @@ public static partial class KbinConverter
 
         public void ProcessDataNode(NodeType propertyType, bool isArray)
         {
-            ProcessNodeStart(propertyType);
+            var elementName = ReadNodeName(propertyType);
+#if !USELOG
+            // 无附加属性的标量和字符串不必暂存值，也无需将叶节点压栈。
+            if (!isArray && propertyType != NodeTypeFactory.Binary && NodeReader.TryReadEndElement())
+            {
+                var value = propertyType == NodeTypeFactory.String
+                    ? DataReader.ReadString(DataReader.ReadS32().Value).Value
+                    : ReadPrimitive(propertyType, false, propertyType.ElementSize);
+                WriterProvider.WriteLeaf(elementName, propertyType.Name, value);
+                return;
+            }
+#endif
+            WriterProvider.WriteStartElement(elementName);
             WriterProvider.WriteAttribute(Constants.TypeAttribute, propertyType.Name);
 
             var arraySize = GetArraySize(propertyType, isArray);
@@ -299,7 +311,7 @@ public static partial class KbinConverter
             }
         }
 
-        private void ProcessNodeStart(NodeType? type)
+        private string ReadNodeName(NodeType? type)
         {
             FlushValue();
             _currentType = type;
@@ -311,7 +323,7 @@ public static partial class KbinConverter
             else
                 Logger.LogDataElement(elementName, elementNameResult.ReadStatus.Offset);
 #endif
-            WriterProvider.WriteStartElement(elementName);
+            return elementName;
         }
 
         private void ProcessAttribute()
@@ -366,18 +378,24 @@ public static partial class KbinConverter
                 WriterProvider.WriteAttribute(Constants.CountAttribute, size);
             }
 
+            _pendingValue = ReadPrimitive(propertyType, isArray, arraySize);
+        }
+
+        private string ReadPrimitive(NodeType propertyType, bool isArray, int arraySize)
+        {
             // 数组固定按 32-bit 对齐读取，即便元素总长不足 4 字节
             var spanResult = isArray
                 ? DataReader.ReadBytes32BitAligned(arraySize)
                 : DataReader.ReadBytes(arraySize);
             var span = spanResult.Span;
 
-            _pendingValue = propertyType.IsScalar(isArray)
+            var value = propertyType.IsScalar(isArray)
                 ? propertyType.Serialize(span)
                 : propertyType.FormatValues(span, arraySize);
 #if USELOG
-            Logger.LogArrayValue(_pendingValue, spanResult.ReadStatus.Offset, spanResult.ReadStatus.Flag);
+            Logger.LogArrayValue(value, spanResult.ReadStatus.Offset, spanResult.ReadStatus.Flag);
 #endif
+            return value;
         }
 
         private int GetArraySize(NodeType propertyType, bool isArray)

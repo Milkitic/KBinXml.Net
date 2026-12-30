@@ -15,6 +15,17 @@ internal ref partial struct NodeReader : IKBinReader
     private int _position;
     private CompressedNameCache _names;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadEndElement()
+    {
+        if ((uint)_position >= (uint)_span.Length ||
+            _span[_position] != ((byte)ControlType.NodeEnd | Constants.ArrayFlag))
+            return false;
+
+        _position++;
+        return true;
+    }
+
     public void Dispose() => _names.Dispose();
 
     public NodeReader(ReadOnlySpan<byte> span, Encoding encoding, bool compressed)

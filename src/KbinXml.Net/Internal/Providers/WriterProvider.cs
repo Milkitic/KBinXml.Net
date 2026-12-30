@@ -19,6 +19,14 @@ internal abstract class WriterProvider : IDisposable
     public abstract void WriteEndElement();
     public abstract object GetResult();
 
+    public virtual void WriteLeaf(string name, string type, string value)
+    {
+        WriteStartElement(name);
+        WriteAttribute(Constants.TypeAttribute, type);
+        WriteElementValue(value);
+        WriteEndElement();
+    }
+
     public virtual void Dispose()
     {
     }
