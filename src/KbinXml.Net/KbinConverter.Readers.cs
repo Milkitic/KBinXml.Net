@@ -26,12 +26,7 @@ public static partial class KbinConverter
     /// <para>If <paramref name="readOptions"/> is null, default read options will be used.</para>
     /// </remarks>
     public static XDocument ReadXmlLinq(ReadOnlySpan<byte> sourceBuffer, ReadOptions? readOptions = null)
-    {
-        readOptions ??= new ReadOptions();
-        var xDocument = (XDocument)ReaderImpl(readOptions, sourceBuffer,
-            e => new XDocumentProvider(e, readOptions), out _);
-        return xDocument;
-    }
+        => ReadXmlLinq(sourceBuffer, out _, readOptions);
 
     /// <summary>
     /// Converts KBin binary data to an <see cref="XDocument"/> and outputs the detected encoding.
@@ -43,13 +38,8 @@ public static partial class KbinConverter
     /// <inheritdoc cref="ReadXmlLinq(ReadOnlySpan{byte}, ReadOptions?)"/>
     public static XDocument ReadXmlLinq(ReadOnlySpan<byte> sourceBuffer, out KnownEncodings knownEncodings,
         ReadOptions? readOptions = null)
-    {
-        readOptions ??= new ReadOptions();
-        var xDocument =
-            (XDocument)ReaderImpl(readOptions, sourceBuffer,
-                e => new XDocumentProvider(e, readOptions), out knownEncodings);
-        return xDocument;
-    }
+        => (XDocument)ReaderImpl(readOptions, sourceBuffer,
+            static (encoding, options) => new XDocumentProvider(encoding, options), out knownEncodings);
 
     /// <summary>
     /// Converts KBin binary data to raw XML bytes.
@@ -63,12 +53,7 @@ public static partial class KbinConverter
     /// Byte Order Mark (BOM) by default.
     /// </remarks>
     public static byte[] ReadXmlBytes(ReadOnlySpan<byte> sourceBuffer, ReadOptions? readOptions = null)
-    {
-        readOptions ??= new ReadOptions();
-        var bytes = (byte[])ReaderImpl(readOptions, sourceBuffer,
-            e => new XmlWriterProvider(e, readOptions), out _);
-        return bytes;
-    }
+        => ReadXmlBytes(sourceBuffer, out _, readOptions);
 
     /// <summary>
     /// Converts KBin binary data to raw XML bytes and outputs the detected encoding.
@@ -80,12 +65,8 @@ public static partial class KbinConverter
     /// <inheritdoc cref="ReadXmlBytes(ReadOnlySpan{byte}, ReadOptions?)"/>
     public static byte[] ReadXmlBytes(ReadOnlySpan<byte> sourceBuffer, out KnownEncodings knownEncodings,
         ReadOptions? readOptions = null)
-    {
-        readOptions ??= new ReadOptions();
-        var bytes = (byte[])ReaderImpl(readOptions, sourceBuffer,
-            e => new XmlWriterProvider(e, readOptions), out knownEncodings);
-        return bytes;
-    }
+        => (byte[])ReaderImpl(readOptions, sourceBuffer,
+            static (encoding, options) => new XmlWriterProvider(encoding, options), out knownEncodings);
 
     /// <summary>
     /// Converts KBin binary data to raw XML bytes.
@@ -99,13 +80,7 @@ public static partial class KbinConverter
     /// Byte Order Mark (BOM) by default.
     /// </remarks>
     public static MemoryStream GetXmlStream(ReadOnlySpan<byte> sourceBuffer, ReadOptions? readOptions = null)
-    {
-        readOptions ??= new ReadOptions();
-        var bytes = (MemoryStream)ReaderImpl(readOptions, sourceBuffer,
-            e => new XmlWriterProvider(e, readOptions, true),
-            out _);
-        return bytes;
-    }
+        => GetXmlStream(sourceBuffer, out _, readOptions);
 
     /// <summary>
     /// Converts KBin binary data to raw XML bytes and outputs the detected encoding.
@@ -117,13 +92,8 @@ public static partial class KbinConverter
     /// <inheritdoc cref="ReadXmlBytes(ReadOnlySpan{byte}, ReadOptions?)"/>
     public static MemoryStream GetXmlStream(ReadOnlySpan<byte> sourceBuffer, out KnownEncodings knownEncodings,
         ReadOptions? readOptions = null)
-    {
-        readOptions ??= new ReadOptions();
-        var bytes = (MemoryStream)ReaderImpl(readOptions, sourceBuffer,
-            e => new XmlWriterProvider(e, readOptions, true),
-            out knownEncodings);
-        return bytes;
-    }
+        => (MemoryStream)ReaderImpl(readOptions, sourceBuffer,
+            static (encoding, options) => new XmlWriterProvider(encoding, options, true), out knownEncodings);
 
     /// <summary>
     /// Converts KBin binary data to an <see cref="XmlDocument"/> representation.
@@ -137,12 +107,7 @@ public static partial class KbinConverter
     /// the W3C Document Object Model (DOM) Level 1 Core specification.
     /// </remarks>
     public static XmlDocument ReadXml(ReadOnlySpan<byte> sourceBuffer, ReadOptions? readOptions = null)
-    {
-        readOptions ??= new ReadOptions();
-        var xmlDocument = (XmlDocument)ReaderImpl(readOptions, sourceBuffer,
-            e => new XmlDocumentProvider(e, readOptions), out _);
-        return xmlDocument;
-    }
+        => ReadXml(sourceBuffer, out _, readOptions);
 
     /// <summary>
     /// Converts KBin binary data to an <see cref="XmlDocument"/> and outputs the detected encoding.
@@ -154,19 +119,15 @@ public static partial class KbinConverter
     /// <inheritdoc cref="ReadXml(ReadOnlySpan{byte}, ReadOptions?)"/>
     public static XmlDocument ReadXml(ReadOnlySpan<byte> sourceBuffer, out KnownEncodings knownEncodings,
         ReadOptions? readOptions = null)
-    {
-        readOptions ??= new ReadOptions();
-        var xmlDocument = (XmlDocument)ReaderImpl(readOptions, sourceBuffer,
-            e => new XmlDocumentProvider(e, readOptions), out knownEncodings);
-        return xmlDocument;
-    }
+        => (XmlDocument)ReaderImpl(readOptions, sourceBuffer,
+            static (encoding, options) => new XmlDocumentProvider(encoding, options), out knownEncodings);
 
-    private static object ReaderImpl(ReadOptions readOptions,
+    private static object ReaderImpl(ReadOptions? readOptions,
         ReadOnlySpan<byte> sourceBuffer,
-        Func<Encoding, WriterProvider> createWriterProvider,
+        Func<Encoding, ReadOptions, WriterProvider> createWriterProvider,
         out KnownEncodings knownEncoding)
     {
-        var readContext = GetReadContext(readOptions, sourceBuffer, createWriterProvider);
+        var readContext = GetReadContext(readOptions ?? new ReadOptions(), sourceBuffer, createWriterProvider);
         try
         {
             knownEncoding = readContext.KnownEncoding;
@@ -210,7 +171,7 @@ public static partial class KbinConverter
     }
 
     private static ReadContext GetReadContext(ReadOptions readOptions,
-        ReadOnlySpan<byte> sourceBuffer, Func<Encoding, WriterProvider> createWriterProvider)
+        ReadOnlySpan<byte> sourceBuffer, Func<Encoding, ReadOptions, WriterProvider> createWriterProvider)
     {
         //Read header section.
         var binaryBuffer = new BigEndianReader(sourceBuffer);
@@ -256,7 +217,7 @@ public static partial class KbinConverter
         Logger.LogDataLength(dataLength, nodeLength.Value + 12);
         var dataReader = new DataReader(sourceBuffer.Slice(nodeLength.Value + 12, dataLength), encoding);
 
-        var readProvider = createWriterProvider(encoding);
+        var readProvider = createWriterProvider(encoding, readOptions);
 
         var readContext = new ReadContext(readOptions, nodeReader, dataReader, readProvider, encoding.ToKnownEncoding());
         return readContext;
