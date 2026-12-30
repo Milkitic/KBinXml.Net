@@ -4,18 +4,18 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.Writers;
 
-internal ref partial struct NodeWriter : IKBinWriter, IDisposable
+internal partial struct NodeWriter : IKBinWriter, IDisposable
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteByte(byte singleByte)
     {
-        Stream.WriteByte(singleByte);
+        _buffer.Reserve(1)[0] = singleByte;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteBytes(scoped ReadOnlySpan<byte> buffer)
     {
-        Stream.Write(buffer);
+        buffer.CopyTo(_buffer.Reserve(buffer.Length));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -34,56 +34,47 @@ internal ref partial struct NodeWriter : IKBinWriter, IDisposable
     public void WriteS16(short value)
     {
         const int size = sizeof(short);
-        BitConverterHelper.WriteBeBytes(Stream.GetSpan(size), value);
-        Stream.Advance(size);
+        BitConverterHelper.WriteBeBytes(_buffer.Reserve(size), value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteU16(ushort value)
     {
         const int size = sizeof(ushort);
-        BitConverterHelper.WriteBeBytes(Stream.GetSpan(size), value);
-        Stream.Advance(size);
+        BitConverterHelper.WriteBeBytes(_buffer.Reserve(size), value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteS32(int value)
     {
         const int size = sizeof(int);
-        BitConverterHelper.WriteBeBytes(Stream.GetSpan(size), value);
-        Stream.Advance(size);
+        BitConverterHelper.WriteBeBytes(_buffer.Reserve(size), value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteU32(uint value)
     {
         const int size = sizeof(uint);
-        BitConverterHelper.WriteBeBytes(Stream.GetSpan(size), value);
-        Stream.Advance(size);
+        BitConverterHelper.WriteBeBytes(_buffer.Reserve(size), value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteS64(long value)
     {
         const int size = sizeof(long);
-        BitConverterHelper.WriteBeBytes(Stream.GetSpan(size), value);
-        Stream.Advance(size);
+        BitConverterHelper.WriteBeBytes(_buffer.Reserve(size), value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteU64(ulong value)
     {
         const int size = sizeof(ulong);
-        BitConverterHelper.WriteBeBytes(Stream.GetSpan(size), value);
-        Stream.Advance(size);
+        BitConverterHelper.WriteBeBytes(_buffer.Reserve(size), value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Pad()
     {
-        while ((Stream.Length & 3) != 0)
-        {
-            Stream.WriteByte(0);
-        }
+        _buffer.Reserve((-_buffer.Length) & 3).Clear();
     }
 }

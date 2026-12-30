@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Buffers;
 using System.Runtime.CompilerServices;
-using Microsoft.IO;
+using KbinXml.Net.Internal.Writers;
 
 namespace KbinXml.Net.Internal;
 
@@ -45,16 +45,24 @@ internal struct CompressedNameCache : IDisposable
         return _names[slot] = name;
     }
 
-    public void Write(RecyclableMemoryStream stream, byte code, string name)
+    public void Write(ref SectionBuffer output, byte code, string name)
     {
         var length = name.Length;
         var size = SixbitHelper.GetEncodedLength(length);
         // 过短或超出 slot 上限时直接编码写入，跳过缓存
         if (length < 2 || size > MaxPayload)
         {
-            stream.WriteByte(code);
-            stream.WriteByte((byte)length);
-            SixbitHelper.EncodeAndWrite(stream, name);
+            var header = output.Reserve(HeaderSize);
+            header[0] = code;
+            header[1] = (byte)length;
+            if (length <= Constants.MaxStackLength)
+                SixbitHelper.EncodeSmall(name, output.Reserve(size));
+            else
+            {
+                var stream = output.Commit();
+                SixbitHelper.EncodeAndWrite(stream, name);
+                output = new SectionBuffer(stream);
+            }
             return;
         }
 
@@ -71,7 +79,7 @@ internal struct CompressedNameCache : IDisposable
         // 同名节点类型可能不同，写入前覆盖 header（code + length）
         buffer[0] = code;
         buffer[1] = (byte)length;
-        stream.Write(buffer);
+        buffer.CopyTo(output.Reserve(buffer.Length));
     }
 
     public void Dispose()
