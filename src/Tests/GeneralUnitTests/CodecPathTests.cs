@@ -51,6 +51,35 @@ public class CodecPathTests
         Assert.Equal(new byte[] { 42 }.Concat(expected), output.ToArray());
     }
 
+    [Theory]
+    [InlineData("<x></y></root>")]
+    [InlineData("<x a=\"1\" a=\"2\"/></root>")]
+    [InlineData("<x __type=\"str\" __type=\"str\" /></root>")]
+    [InlineData("<x>]]></x></root>")]
+    [InlineData("<x>&unknown;</x></root>")]
+    [InlineData("<x>\u0001</x></root>")]
+    [InlineData("</root><second/>")]
+    [InlineData("</root>trailing")]
+    [InlineData("<x")]
+    public void InvalidXml_AfterValidNodes_DoesNotCommit(string suffix)
+    {
+        using var output = new MemoryStream();
+        var xml = Prefix + suffix;
+        Assert.Throws<XmlException>(() => KbinConverter.Write(xml, output, Utf8));
+        Assert.Throws<XmlException>(() => KbinConverter.Write(Encoding.UTF8.GetBytes(xml), output, Utf8));
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
+    public void InvalidUtf8_DoesNotCommit()
+    {
+        var bytes = Encoding.UTF8.GetBytes(Prefix + "<x __type=\"str\">!</x></root>");
+        bytes[Array.IndexOf(bytes, (byte)'!')] = 0xff;
+        using var output = new MemoryStream();
+        Assert.Throws<XmlException>(() => KbinConverter.Write(bytes, output, Utf8));
+        Assert.Equal(0, output.Length);
+    }
+
     [Fact]
     public void DeepAndNonUtf8Inputs_FallBackToReader()
     {
