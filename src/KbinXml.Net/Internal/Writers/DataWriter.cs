@@ -50,7 +50,7 @@ internal ref partial struct DataWriter : IKBinWriter, IDisposable
                 : _writeContextManager.BeginWrite32(type.Size);
             try
             {
-                type.Converter.Deserialize(bytes, value);
+                type.Deserialize(bytes, value);
             }
             catch (Exception e)
             {

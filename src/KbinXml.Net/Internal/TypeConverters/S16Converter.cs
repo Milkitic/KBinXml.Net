@@ -4,14 +4,10 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.TypeConverters;
 
-internal sealed class S16Converter : ITypeConverter
+internal readonly struct S16Converter : ITypeConverter
 {
-    private S16Converter()
-    {
-    }
+    public static S16Converter Instance => default;
 
-    public static S16Converter Instance { get; } = new();
-    
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Deserialize(Span<byte> span, ReadOnlySpan<char> str)
     {

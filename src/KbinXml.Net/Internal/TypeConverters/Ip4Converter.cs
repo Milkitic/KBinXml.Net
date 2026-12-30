@@ -6,14 +6,10 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.TypeConverters;
 
-internal sealed class Ip4Converter : ITypeConverter
+internal readonly struct Ip4Converter : ITypeConverter
 {
-    private Ip4Converter()
-    {
-    }
+    public static Ip4Converter Instance => default;
 
-    public static Ip4Converter Instance { get; } = new();
-    
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Deserialize(Span<byte> span, ReadOnlySpan<char> str)
     {

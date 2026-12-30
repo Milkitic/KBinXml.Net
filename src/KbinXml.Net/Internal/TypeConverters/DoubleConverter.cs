@@ -4,14 +4,10 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.TypeConverters;
 
-internal sealed class DoubleConverter : ITypeConverter
+internal readonly struct DoubleConverter : ITypeConverter
 {
-    private DoubleConverter()
-    {
-    }
+    public static DoubleConverter Instance => default;
 
-    public static DoubleConverter Instance { get; } = new();
-    
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Deserialize(Span<byte> span, ReadOnlySpan<char> str)
     {

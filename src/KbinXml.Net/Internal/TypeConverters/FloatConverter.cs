@@ -4,13 +4,9 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.TypeConverters;
 
-internal sealed class FloatConverter : ITypeConverter
+internal readonly struct FloatConverter : ITypeConverter
 {
-    private FloatConverter()
-    {
-    }
-
-    public static FloatConverter Instance { get; } = new();
+    public static FloatConverter Instance => default;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Deserialize(Span<byte> span, ReadOnlySpan<char> str)

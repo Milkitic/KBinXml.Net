@@ -412,7 +412,7 @@ public static partial class KbinConverter
             var span = spanResult.Span;
 
             _pendingValue = propertyType.IsScalar(isArray)
-                ? propertyType.Converter.Serialize(span)
+                ? propertyType.Serialize(span)
                 : propertyType.FormatValues(span, arraySize);
 #if USELOG
             Logger.LogArrayValue(_pendingValue, spanResult.ReadStatus.Offset, spanResult.ReadStatus.Flag);

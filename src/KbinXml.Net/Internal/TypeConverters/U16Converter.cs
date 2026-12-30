@@ -4,13 +4,9 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.TypeConverters;
 
-internal sealed class U16Converter : ITypeConverter
+internal readonly struct U16Converter : ITypeConverter
 {
-    private U16Converter()
-    {
-    }
-
-    public static U16Converter Instance { get; } = new();
+    public static U16Converter Instance => default;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Deserialize(Span<byte> span, ReadOnlySpan<char> str)

@@ -4,13 +4,9 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.TypeConverters;
 
-internal sealed class S8Converter : ITypeConverter
+internal readonly struct S8Converter : ITypeConverter
 {
-    private S8Converter()
-    {
-    }
-
-    public static S8Converter Instance { get; } = new();
+    public static S8Converter Instance => default;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Deserialize(Span<byte> span, ReadOnlySpan<char> str)

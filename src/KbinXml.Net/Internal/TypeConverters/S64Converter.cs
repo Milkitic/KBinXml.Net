@@ -4,13 +4,9 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.TypeConverters;
 
-internal sealed class S64Converter : ITypeConverter
+internal readonly struct S64Converter : ITypeConverter
 {
-    private S64Converter()
-    {
-    }
-
-    public static S64Converter Instance { get; } = new();
+    public static S64Converter Instance => default;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Deserialize(Span<byte> span, ReadOnlySpan<char> str)

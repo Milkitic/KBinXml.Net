@@ -4,19 +4,15 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal;
 
-internal sealed class NodeType
+internal class NodeType
 {
     public readonly byte Id;
     public readonly int ElementSize;
     public readonly int Size;
     public readonly int Count;
     public readonly string Name;
-    private readonly ITypeConverter? _converter;
 
-    public ITypeConverter Converter => _converter
-        ?? throw new InvalidOperationException($"Node type '{Name}' has no fixed-size converter.");
-
-    public NodeType(byte id, int size, int count, string name, ITypeConverter? converter)
+    public NodeType(byte id, int size, int count, string name)
     {
         Id = id;
         // 单个元素的总字节数（向量类型包含所有分量，供 __count 计算）
@@ -24,19 +20,35 @@ internal sealed class NodeType
         Size = size;
         Count = count;
         Name = name;
-        _converter = converter;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsScalar(bool isArray) => !isArray && Count == 1;
 
-    public void ParseValues(Span<byte> destination, ReadOnlySpan<char> text,
+    private InvalidOperationException NoConverter() => new($"Node type '{Name}' has no fixed-size converter.");
+
+    public virtual void Deserialize(Span<byte> destination, ReadOnlySpan<char> text) => throw NoConverter();
+    public virtual string Serialize(ReadOnlySpan<byte> source) => throw NoConverter();
+    public virtual void ParseValues(Span<byte> destination, ReadOnlySpan<char> text,
+        ReadOnlySpan<char> arrayCount, bool strict) => throw NoConverter();
+    public virtual string FormatValues(ReadOnlySpan<byte> source, int byteCount) => throw NoConverter();
+}
+
+// 对每种无状态转换器生成专用循环，数组只在入口分派一次，元素转换可以内联。
+internal sealed class FixedNodeType<T>(byte id, int size, int count, string name, T converter) : NodeType(id, size, count, name)
+    where T : struct, ITypeConverter
+{
+    public override void Deserialize(Span<byte> destination, ReadOnlySpan<char> text)
+        => converter.Deserialize(destination, text);
+
+    public override string Serialize(ReadOnlySpan<byte> source) => converter.Serialize(source);
+
+    public override void ParseValues(Span<byte> destination, ReadOnlySpan<char> text,
         ReadOnlySpan<char> arrayCount, bool strict)
     {
         if (text.IsEmpty && strict && !destination.IsEmpty)
             throw new KbinException($"Node requires {destination.Length} bytes but has no text value.");
 
-        var converter = Converter;
         var offset = 0;
         foreach (var token in text.SpanSplit(' '))
         {
@@ -71,11 +83,11 @@ internal sealed class NodeType
 #if NET8_0_OR_GREATER
     [SkipLocalsInit]
 #endif
-    public string FormatValues(ReadOnlySpan<byte> source, int byteCount)
+    public override string FormatValues(ReadOnlySpan<byte> source, int byteCount)
     {
-        var converter = Converter;
         var builder = new ValueStringBuilder(stackalloc char[Constants.MaxStackLength]);
-        for (var i = 0; i < byteCount / Size; i++)
+        var elementCount = byteCount / Size;
+        for (var i = 0; i < elementCount; i++)
         {
             if (i != 0) builder.Append(' ');
             var value = source.Slice(i * Size, Size);

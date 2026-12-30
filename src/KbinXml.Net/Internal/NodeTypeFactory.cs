@@ -27,8 +27,8 @@ internal static class NodeTypeFactory
         Register(7, 4, 1, "u32", U32Converter.Instance);
         Register(8, 8, 1, "s64", S64Converter.Instance);
         Register(9, 8, 1, "u64", U64Converter.Instance);
-        Binary = Register(10, 0, 0, "bin");
-        String = Register(11, 0, 0, "str");
+        Binary = Register(new NodeType(10, 0, 0, "bin"));
+        String = Register(new NodeType(11, 0, 0, "str"));
         Register(12, 4, 1, "ip4", Ip4Converter.Instance);
         Register(13, 4, 1, "time", U32Converter.Instance);
         Register(14, 4, 1, "float", FloatConverter.Instance);
@@ -78,12 +78,14 @@ internal static class NodeTypeFactory
         Register(56, 1, 16, "vb", U8Converter.Instance);
     }
 
-    private static NodeType Register(byte id, int size, int count, string name, ITypeConverter? converter = null)
+    private static void Register<T>(byte id, int size, int count, string name, T converter)
+        where T : struct, ITypeConverter
+        => Register(new FixedNodeType<T>(id, size, count, name, converter));
+
+    private static NodeType Register(NodeType type)
     {
-        // 同时建立按 id（读）和按名称分组（写）的索引
-        var type = new NodeType(id, size, count, name, converter);
-        ById[id] = type;
-        (ByName[Bucket(name.AsSpan())] ??= new List<NodeType>()).Add(type);
+        ById[type.Id] = type;
+        (ByName[Bucket(type.Name.AsSpan())] ??= new List<NodeType>()).Add(type);
         return type;
     }
 
