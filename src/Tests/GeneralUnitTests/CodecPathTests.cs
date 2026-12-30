@@ -29,4 +29,21 @@ public class CodecPathTests
         var error = Assert.Throws<KbinException>(() => KbinConverter.Write(xml, Utf8));
         Assert.IsType<OverflowException>(error.InnerException);
     }
+
+    [Fact]
+    public void BatchedLeaves_RespectEscapingAndStringCacheCollisions()
+    {
+        var root = new XElement("root");
+        var values = new[] { "axz", "ayz", "", "a&b", "<x>", "テスト", "a\"b", "😀" };
+        for (var i = 0; i < 2000; i++)
+            root.Add(new XElement("item", new XAttribute("__type", "str"), values[i % values.Length]));
+
+        var bytes = KbinConverter.Write(root, Utf8);
+        var raw = KbinConverter.ReadXmlBytes(bytes);
+        using var stream = KbinConverter.GetXmlStream(bytes);
+        Assert.Equal(raw, stream.ToArray());
+        Assert.True(XNode.DeepEquals(root, XElement.Load(stream)));
+        Assert.True(XNode.DeepEquals(root, KbinConverter.ReadXmlLinq(bytes).Root));
+        Assert.Equal(bytes, KbinConverter.Write(KbinConverter.ReadXml(bytes), Utf8));
+    }
 }
