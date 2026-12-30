@@ -37,6 +37,11 @@ public class CodecPathTests
     [InlineData("<x __type=\"str\">  </x><x __type=\"str\"></x><y />")]
     [InlineData("<x __type=\"str\">before<child />after</x>")]
     [InlineData("<x xmlns:p=\"urn:test\" p:flag=\"a\" />")]
+    [InlineData("<reply status='0' fault='1' dstid='node' expire='15'><m /></reply>")]
+    [InlineData("<x   a='1'\r\n __count = '3' __type = \"s32\" b='2' >1 2 3</x>")]
+    [InlineData("<a __type='str'>first<!-- note -->last</a><!-- end -->")]
+    [InlineData("<a __type='str'>first<!-- note --></a><x y='1'/>")]
+    [InlineData("<x __type='str' key='a\"b'>a &amp; b</x>")]
     public void MemoryInputs_MatchXmlReader_AndOnlyCommitOnce(string body)
     {
         var xml = Prefix + body + "</root>";
@@ -55,6 +60,14 @@ public class CodecPathTests
     [InlineData("<x></y></root>")]
     [InlineData("<x a=\"1\" a=\"2\"/></root>")]
     [InlineData("<x __type=\"str\" __type=\"str\" /></root>")]
+    [InlineData("<x z='1' y='2' z='3'/></root>")]
+    [InlineData("<x a='1'b='2'/></root>")]
+    [InlineData("<x a='1' b='2></x></root>")]
+    [InlineData("<x a='1' a = \"3\"/></root>")]
+    [InlineData("<x __count='1' b='a' __count='2'/></root>")]
+    [InlineData("<!--a--b--></root>")]
+    [InlineData("<!--a---></root>")]
+    [InlineData("<!--\u0001--></root>")]
     [InlineData("<x>]]></x></root>")]
     [InlineData("<x>&unknown;</x></root>")]
     [InlineData("<x>\u0001</x></root>")]
