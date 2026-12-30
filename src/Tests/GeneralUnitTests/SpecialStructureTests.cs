@@ -25,6 +25,29 @@ namespace GeneralUnitTests
         }
 
         [Fact]
+        public void ReadXmlLinq_RepeatedNamesAndCollisions_PreservesNamesAndNodeTypes()
+        {
+            var root = new XElement("root");
+            // 边界用例：18 字符刚好命中缓存上限（14 字节），19 字符回退直写路径
+            foreach (var name in new[] { "item", "itEm", "item", new string('a', 18), new string('a', 19),
+                         new string('b', 255), "item" })
+            {
+                root.Add(new XElement(name, new XAttribute(name, "a")));
+                root.Add(new XElement(name, new XAttribute("__type", "u8"), "1"));
+                root.Add(new XElement(name, new XAttribute("__type", "str"), "value"));
+            }
+
+            // 固定首尾字符仅改变中间数字，构造同 slot 的 hash 冲突
+            for (var i = 0; i < 300; i++)
+                root.Add(new XElement($"entry{i:D3}suffix"));
+
+            var bytes = KbinConverter.Write(root, KnownEncodings.UTF8);
+            var result = KbinConverter.ReadXmlLinq(bytes);
+            Assert.True(XNode.DeepEquals(root, result.Root));
+            Assert.Equal(bytes, KbinConverter.Write(result, KnownEncodings.UTF8));
+        }
+
+        [Fact]
         public void NestedElements_PreservesStructure()
         {
             // Prepare nested XML

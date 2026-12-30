@@ -13,6 +13,9 @@ internal ref partial struct NodeReader : IKBinReader
     private readonly bool _compressed;
 
     private int _position;
+    private CompressedNameCache _names;
+
+    public void Dispose() => _names.Dispose();
 
     public NodeReader(ReadOnlySpan<byte> span, Encoding encoding, bool compressed)
     {
@@ -34,10 +37,9 @@ internal ref partial struct NodeReader : IKBinReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ValueReadResult<string> ReadCompressedString(byte length)
     {
-        var byteCount = (length * 6 + 7) / 8;
-        //var spanResult = ReadBytes((int)Math.Ceiling(length * 6 / 8.0));
-        var spanResult = ReadBytes(byteCount);
-        var readString = SixbitHelper.Decode(spanResult.Span, length);
+        // length 为未压缩字符数，按 6-bit 换算实际读取字节数
+        var spanResult = ReadBytes(SixbitHelper.GetEncodedLength(length));
+        var readString = _names.Decode(spanResult.Span, length);
         return new ValueReadResult<string>
         (
             readString

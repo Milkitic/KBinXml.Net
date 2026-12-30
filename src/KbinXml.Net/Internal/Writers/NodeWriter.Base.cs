@@ -4,7 +4,7 @@ using KbinXml.Net.Utils;
 
 namespace KbinXml.Net.Internal.Writers;
 
-internal readonly ref partial struct NodeWriter : IKBinWriter, IDisposable
+internal ref partial struct NodeWriter : IKBinWriter, IDisposable
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteByte(byte singleByte)

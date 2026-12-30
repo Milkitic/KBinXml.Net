@@ -481,6 +481,7 @@ public static partial class KbinConverter
 
         public void Dispose()
         {
+            NodeReader.Dispose();
             WriterProvider.Dispose();
         }
     }

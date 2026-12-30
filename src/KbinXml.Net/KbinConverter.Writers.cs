@@ -271,35 +271,26 @@ public static partial class KbinConverter
     {
         context.FlushPendingData();
 
+        // 需先解析 __type / __count 属性以确定节点类型字节
         if (reader.AttributeCount > 0)
         {
             ProcessAttributes(reader, ref context, repairedPrefix);
         }
 
-        if (context.TypeSpan.IsEmpty)
+        var code = (byte)ControlType.NodeStart;
+        if (!context.TypeSpan.IsEmpty)
         {
-            context.NodeWriter.WriteU8(1);
-        }
-        else
-        {
-            if (!NodeTypeFactory.TryGetNodeTypeId(context.TypeSpan, out var typeId)) // 内部为字典操作
+            if (!NodeTypeFactory.TryGetNodeTypeId(context.TypeSpan, out var typeId))
             {
                 throw new KbinTypeNotFoundException(context.TypeSpan.ToString());
             }
 
             context.TypeId = typeId;
+            code = typeId;
             if (!context.ArrayCountSpan.IsEmpty)
-            {
-                context.NodeWriter.WriteU8((byte)(context.TypeId | 0x40));
-            }
-            else
-            {
-                context.NodeWriter.WriteU8(context.TypeId);
-            }
+                code |= 0x40;
         }
-
-        var readerName = reader.Name;
-        context.NodeWriter.WriteString(GetActualName(readerName, repairedPrefix));
+        context.NodeWriter.WriteNode(code, GetActualName(reader.Name, repairedPrefix));
 
         if (reader.IsEmptyElement)
         {
@@ -621,8 +612,7 @@ public static partial class KbinConverter
             for (var i = 0; i < PendingAttributes.Count; i++)
             {
                 var attribute = PendingAttributes[i];
-                NodeWriter.WriteU8(0x2E);
-                NodeWriter.WriteString(attribute.Key);
+                NodeWriter.WriteNode((byte)ControlType.Attribute, attribute.Key);
                 DataWriter.WriteString(attribute.Value.AsSpan());
             }
 
@@ -636,8 +626,7 @@ public static partial class KbinConverter
             for (var i = 0; i < span.Length; i++)
             {
                 var attribute = span[i];
-                NodeWriter.WriteU8(0x2E);
-                NodeWriter.WriteString(attribute.Key);
+                NodeWriter.WriteNode((byte)ControlType.Attribute, attribute.Key);
                 DataWriter.WriteString(attribute.Value.AsSpan());
             }
 

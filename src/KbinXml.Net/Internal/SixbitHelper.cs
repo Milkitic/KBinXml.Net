@@ -59,7 +59,7 @@ internal static class SixbitHelper
     /// Decodes 6-bit encoded binary data back to a string.
     /// </summary>
     /// <param name="buffer">The buffer containing the encoded data.</param>
-    /// <param name="length">The number of bytes to decode.</param>
+    /// <param name="length">The number of characters to decode.</param>
     /// <returns>The decoded string.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="length"/> exceeds the buffer size.</exception>
 #if !NETSTANDARD2_0
@@ -80,6 +80,23 @@ internal static class SixbitHelper
         return GetString(inputSpan);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int GetEncodedLength(int length) => (length * 6 + 7) >> 3;
+
+#if !NETSTANDARD2_0
+    [SkipLocalsInit]
+#endif
+    internal static void EncodeSmall(string input, Span<byte> destination)
+    {
+        if (input.Length > Constants.MaxStackLength || destination.Length < GetEncodedLength(input.Length))
+            throw new ArgumentOutOfRangeException();
+
+        Span<byte> codes = stackalloc byte[input.Length];
+        FillInputSmall(input, codes);
+        // 编码器会清零末字节的未用位，无需预先 Clear
+        SixbitHelperEncImpl.Encode(codes, destination);
+    }
+
     /// <summary>
     /// Internal encoding dispatcher for the optimized <see cref="RecyclableMemoryStream"/> path.
     /// </summary>
@@ -89,15 +106,11 @@ internal static class SixbitHelper
     private static void EncodeCore(string input, RecyclableMemoryStream stream)
     {
         var inputLength = input.Length;
-        var outputLength = (inputLength * 6 + 7) >> 3;
+        var outputLength = GetEncodedLength(inputLength);
 
         if (inputLength <= Constants.MaxStackLength)
         {
-            Span<byte> inputBuffer = stackalloc byte[inputLength];
-            FillInputSmall(input, inputBuffer);
-            Span<byte> outputBuffer = stream.GetSpan(outputLength);
-            outputBuffer.Slice(0, outputLength).Clear(); // Clear() Must be required
-            SixbitHelperEncImpl.Encode(inputBuffer, outputBuffer);
+            EncodeSmall(input, stream.GetSpan(outputLength));
             stream.Advance(outputLength);
         }
         else
@@ -106,7 +119,6 @@ internal static class SixbitHelper
             var inputSpan = rentedInput.Array.AsSpan(0, inputLength);
             FillInputLarge(input, inputSpan);
             Span<byte> outputSpan = stream.GetSpan(outputLength);
-            outputSpan.Slice(0, outputLength).Clear(); // Clear() Must be required
             SixbitHelperEncImpl.Encode(inputSpan, outputSpan);
             stream.Advance(outputLength);
         }
@@ -127,14 +139,12 @@ internal static class SixbitHelper
         }
 
         var inputLength = input.Length;
-        var outputLength = (inputLength * 6 + 7) >> 3;
+        var outputLength = GetEncodedLength(inputLength);
 
         if (inputLength <= Constants.MaxStackLength)
         {
-            Span<byte> inputBuffer = stackalloc byte[inputLength];
             Span<byte> outputBuffer = stackalloc byte[outputLength];
-            FillInputSmall(input, inputBuffer);
-            SixbitHelperEncImpl.Encode(inputBuffer, outputBuffer);
+            EncodeSmall(input, outputBuffer);
             stream.WriteSpan(outputBuffer);
         }
         else
