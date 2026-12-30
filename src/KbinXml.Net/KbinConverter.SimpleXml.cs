@@ -13,12 +13,11 @@ public static partial class KbinConverter
     // 从头交给 XmlReader；在整份文档匹配完成前绝不写入调用方的流。
     private static class SimpleXml
     {
-        // 短文档不抵消预处理成本，超大文档避免租用与输入等长的字符缓冲区。
-        private const int MinLength = 256;
+        // 超大文档避免租用与输入等长的字符缓冲区。
         private const int MaxLength = 16 * 1024 * 1024;
         public static bool IsCandidate(object source) =>
-            source is string { Length: >= MinLength and <= MaxLength }
-                or byte[] { Length: >= MinLength and <= MaxLength };
+            source is string { Length: >= 4 and <= MaxLength }
+                or byte[] { Length: >= 4 and <= MaxLength };
 
         private const string Declaration = "<?xml version=\"1.0\" encoding=\"utf-8\"?>";
         private static readonly SearchValues<char> Whitespace = SearchValues.Create(" \t\r\n");
@@ -91,6 +90,17 @@ public static partial class KbinConverter
                     pos += name.Length;
                     if (pos == length || xml[pos++] != '>') return false;
                     context.EndElement();
+                    continue;
+                }
+
+                if (xml[pos] == '!' && depth != 0 && xml[pos..].StartsWith("!--"))
+                {
+                    pos += 3;
+                    // XML 注释内部不允许出现双连字符，首个 "--" 必须紧接结束符。
+                    var size = xml[pos..].IndexOf("--");
+                    if (size < 0 || !IsPlainText(xml.Slice(pos, size))) return false;
+                    pos += size + 2;
+                    if (pos == length || xml[pos++] != '>') return false;
                     continue;
                 }
 
