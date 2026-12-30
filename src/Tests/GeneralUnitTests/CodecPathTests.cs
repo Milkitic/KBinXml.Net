@@ -181,4 +181,28 @@ public class CodecPathTests
         Assert.True(XNode.DeepEquals(root, KbinConverter.ReadXmlLinq(bytes).Root));
         Assert.Equal(bytes, KbinConverter.Write(KbinConverter.ReadXml(bytes), Utf8));
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4087)]
+    [InlineData(4088)]
+    [InlineData(4089)]
+    [InlineData(8193)]
+    [InlineData(131073)]
+    public void GrowingSections_PreserveOffsetsAndAlignment(int length)
+    {
+        var text = new string('a', length);
+        var xml = "<root><a __type='u8'>1</a><b __type='str'>" + text +
+                  "</b><c __type='u8'>2</c><d __type='s16'>-3</d></root>";
+        var expected = KbinConverter.Write(xml, Utf8);
+        using var output = new MemoryStream();
+        output.WriteByte(71);
+        Assert.Equal(expected.Length, KbinConverter.Write(XElement.Parse(xml), output, Utf8));
+        Assert.Equal(expected, output.ToArray().Skip(1));
+        var root = KbinConverter.ReadXmlLinq(expected).Root;
+        Assert.Equal("1", root.Element("a").Value);
+        Assert.Equal(text, root.Element("b").Value);
+        Assert.Equal("2", root.Element("c").Value);
+        Assert.Equal("-3", root.Element("d").Value);
+    }
 }
