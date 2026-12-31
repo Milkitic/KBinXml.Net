@@ -5,6 +5,8 @@
 
 High performance .NET library for encoding/decoding Konami's binary XML format (kbin).
 
+To study the file format, see [KbinXml.Simple](src/KbinXml.Simple/README.md), a standalone LINQ to XML implementation with a byte-by-byte example.
+
 ## Features
 
 - **High Performance**: Optimized for minimal RAM usage and CPU time
